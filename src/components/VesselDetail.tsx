@@ -142,7 +142,11 @@ export function VesselDetail({
             <Compass size={10} />
             {anchorage ? anchorage.name : `${nextWaypoint.name} · ${distanceToWaypoint.toFixed(1)} NM`}
           </span>
-          <span className="vessel-detail__hint">DEMO FLEET</span>
+          {/* Live hulls must not be labelled as the sandbox fleet: the two have
+              very different provenance and only this one is real. */}
+          <span className="vessel-detail__hint">
+            {vessel.live ? 'AIS LIVE · 波罗的海' : 'DEMO FLEET'}
+          </span>
         </footer>
       </div>
     </section>

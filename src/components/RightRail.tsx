@@ -8,10 +8,11 @@ import {
 } from 'lucide-react'
 import type { Chokepoint, MapMode, Vessel, VesselTypeId } from '../types'
 import { everGiven, blockadeArchive } from '../data/blockade'
-import { heatmapTotal, vesselTypes } from '../data/fleet'
+import { vesselTypes } from '../data/fleet'
 import { formatMoney } from '../lib/geo'
 import { deriveSummaryMetrics, type ChokepointTransits } from '../data/portwatch'
-import { BLOCK_COEFFICIENT, computeUkc, waterwayClassFor } from '../lib/nautical'
+import { BLOCK_COEFFICIENT, computeUkc, depthEnvelope, waterwayClassFor } from '../lib/nautical'
+import { queueStats } from '../lib/queueStats'
 
 const typeOrder: VesselTypeId[] = ['container', 'bulk', 'lng', 'vlcc']
 const bucketLabels = ['0–6H', '6–12H', '12–24H', '24H+']
@@ -34,13 +35,17 @@ export function QueuePanel({
   chokepoint,
   transits,
   portWatchLive,
+  portWatchError,
 }: {
   chokepoint: Chokepoint
   transits?: ChokepointTransits
   portWatchLive: boolean
+  /** Why PortWatch is unavailable, when it is. */
+  portWatchError?: string | null
 }) {
   const maxCell = Math.max(...typeOrder.flatMap((type) => chokepoint.queueMatrix[type]))
-  const total = heatmapTotal(chokepoint)
+  const queue = queueStats(chokepoint)
+  const total = queue.total
   const anchorages = [...chokepoint.anchorages].sort((a, b) => b.utilization - a.utilization)
 
   // Real transit counts from IMF PortWatch, when available.
@@ -109,20 +114,32 @@ export function QueuePanel({
           )}
         </>
       ) : (
-        <div className="queue-headline">
-          <div>
-            <strong>{total}</strong>
-            <span>HELD AT ANCHOR</span>
+        <>
+          {/* The fallback is not a substitute for live throughput: it is the
+              scenario matrix. Labelling it plainly is the difference between a
+              degraded feed and a quietly fabricated number. */}
+          <div className="fallback-banner" role="status">
+            <span className="fallback-banner__tag">SCENARIO</span>
+            <span>
+              PortWatch 不可用{portWatchError ? `（${portWatchError}）` : ''}，
+              下列锚地数字为演示情境，非实时统计。
+            </span>
           </div>
-          <div>
-            <strong>{chokepoint.summary.avgWaitHours.toFixed(1)}<small>H</small></strong>
-            <span>MEAN DWELL</span>
+          <div className="queue-headline">
+            <div>
+              <strong>{total}</strong>
+              <span>HELD AT ANCHOR · SCENARIO</span>
+            </div>
+            <div>
+              <strong>{queue.avgWaitHours.toFixed(1)}<small>H</small></strong>
+              <span>MEAN DWELL</span>
+            </div>
+            <div>
+              <strong>{queue.maxWaitHours.toFixed(0)}<small>H</small></strong>
+              <span>LONGEST</span>
+            </div>
           </div>
-          <div>
-            <strong>{chokepoint.summary.maxWaitHours.toFixed(1)}<small>H</small></strong>
-            <span>LONGEST</span>
-          </div>
-        </div>
+        </>
       )}
 
       <div className="heat-matrix">
@@ -317,6 +334,11 @@ export function ChartProbe({
     policyMinUkc: chokepoint.depth.minUkc,
   })
   const ukc = ukcResult.netUkc
+  // The published authorised draft and the depth model's own ceiling can
+  // disagree (Malacca published 23.8 m against a 22.65 m physical limit), so
+  // the slider is capped at what the chart actually permits and the conflict is
+  // stated rather than hidden.
+  const envelope = depthEnvelope(chokepoint.depth)
   const tone =
     ukcResult.verdict === 'no-go'
       ? { label: 'NO-GO', className: 'alert', note: `UKC 低于要求值 ${ukcResult.requiredUkc.toFixed(2)}m` }
@@ -324,7 +346,10 @@ export function ChartProbe({
         ? { label: 'CAUTION', className: 'warn', note: `余量仅 ${ukcResult.margin.toFixed(2)}m，注意下蹲与岸吸` }
         : { label: 'SAFE', className: 'ok', note: `余量 ${ukcResult.margin.toFixed(2)}m，符合通航标准` }
   const minDraft = 8
-  const maxDraft = chokepoint.depth.chartDepth + 1.5
+  // Never let the operator (or the sandbox fleet) set a draft the chart says is
+  // impossible: that is how the app ended up showing its own authorised draft as
+  // NO-GO.
+  const maxDraft = Math.max(minDraft + 1, Math.min(chokepoint.depth.chartDepth + 1.5, envelope.maxDraft))
 
   return (
     <section className="rail-panel probe-panel">
@@ -442,6 +467,17 @@ export function ChartProbe({
         </span>
         <em>req {ukcResult.requiredUkc.toFixed(2)}m · {ukcResult.basis}</em>
       </div>
+
+      {envelope.conflict && (
+        <div className="depth-conflict" role="note">
+          <AlertTriangle size={12} />
+          <span>
+            授权吃水 {envelope.publishedDraft.toFixed(2)}m 超出本图深度上限{' '}
+            {envelope.maxDraft.toFixed(2)}m（{envelope.excess.toFixed(2)}m）。滑块按上限取值，
+            刊载值需以主管机关最新通告为准。
+          </span>
+        </div>
+      )}
 
       <div className={`probe-note probe-note--${tone.className}`}>
         {tone.className === 'ok' ? <ShipWheel size={13} /> : <AlertTriangle size={13} />}

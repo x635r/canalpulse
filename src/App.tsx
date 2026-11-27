@@ -14,6 +14,7 @@ import { SourcesDrawer } from './components/SourcesDrawer'
 import { RailToggle } from './components/RailToggle'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { chokepointById, defaultChokepoint, modeMeta, networkPressure } from './data/chokepoints'
+import { oceanLayerById } from './data/oceanLayers'
 import { generateFleet, getLeadVessel } from './data/fleet'
 import { useWeather } from './lib/useWeather'
 import { useLiveAis } from './lib/useLiveAis'
@@ -30,7 +31,12 @@ function App() {
 
   const [chokepointId, setChokepointId] = useState<ChokepointId>(() => {
     const fromUrl = urlState.gate
-    return fromUrl && fromUrl in chokepointById ? (fromUrl as ChokepointId) : defaultChokepoint.id
+    // `in` walks the prototype chain, so `?gate=toString` (or constructor,
+    // valueOf, hasOwnProperty…) resolved to a function and the chart crashed on
+    // `chokepointById[id]` being undefined. Only own keys are valid ids.
+    return fromUrl && Object.hasOwn(chokepointById, fromUrl)
+      ? (fromUrl as ChokepointId)
+      : defaultChokepoint.id
   })
   const [mode, setMode] = useState<MapMode>(() => {
     const allowed: MapMode[] = ['flow', 'bathymetry', 'anchorages', 'recon', 'world']
@@ -51,9 +57,15 @@ function App() {
   // 1x is true real time; the higher steps are for watching flow patterns.
   const [timeScale, setTimeScale] = useState(1)
   // Ocean data layers are opt-in: the base chart should stay light on first load.
-  const [oceanLayers, setOceanLayers] = useState<OceanLayerId[]>(() =>
-    urlState.layers.length > 0 ? (urlState.layers as OceanLayerId[]) : ['buoys'],
-  )
+  const [oceanLayers, setOceanLayers] = useState<OceanLayerId[]>(() => {
+    // Same prototype-chain hazard as `gate`: an unknown layer id would be kept
+    // and then fail when the raster sources are built. Filter against the ids
+    // that actually exist.
+    const requested = urlState.layers.filter((id): id is OceanLayerId =>
+      Object.hasOwn(oceanLayerById, id),
+    )
+    return requested.length > 0 ? requested : ['buoys']
+  })
   // Rails float over the chart, so they can be dismissed for a clean full-map view.
   const [leftRailOpen, setLeftRailOpen] = useState(true)
   const [rightRailOpen, setRightRailOpen] = useState(true)
@@ -70,6 +82,24 @@ function App() {
   const portWatch = usePortWatch()
   const tide = useTideForecast(chokepoint.id)
   const [trackFrame, setTrackFrame] = useState<{ mmsi: string; lon: number; lat: number }[] | null>(null)
+  // Live AIS hulls are GeoJSON, not DOM markers, so selection is tracked by MMSI
+  // here and resolved against the polling result on each render.
+  const [selectedLiveMmsi, setSelectedLiveMmsi] = useState<string | null>(null)
+  const selectedLiveVessel =
+    selectedLiveMmsi === null
+      ? null
+      : (liveAis.vessels.find((vessel) => vessel.mmsi === selectedLiveMmsi) ?? null)
+
+  // The header's feed counter used to be a hard-coded "05 / 05". Derive it from
+  // the sources whose state is actually observable in this component.
+  const feedsLive = [
+    weather.status === 'live' || weather.status === 'cached',
+    portWatch.status === 'live',
+    oceanObservations.status === 'live' || oceanObservations.status === 'partial',
+    tide?.status === 'available',
+    // AIS is opt-in, so it only counts against the total once enabled.
+    !liveAisOn || liveAis.status === 'live',
+  ].filter(Boolean).length
 
   const toggleOceanLayer = (id: OceanLayerId) => {
     setOceanLayers((current) =>
@@ -160,6 +190,8 @@ function App() {
       <Header
         weather={weather}
         pressure={networkPressure}
+        feedsLive={feedsLive}
+        feedsTotal={5}
         onOpenSources={() => setSourcesOpen(true)}
       />
 
@@ -206,6 +238,9 @@ function App() {
             oceanObservations={oceanObservations}
             trackFrame={trackFrame}
             liveAis={liveAis}
+            selectedLiveMmsi={selectedLiveMmsi}
+            selectedLiveVessel={selectedLiveVessel}
+            onSelectLiveVessel={(mmsi) => setSelectedLiveMmsi(mmsi)}
             liveAisOn={liveAisOn}
             onToggleLiveAis={() => setLiveAisOn((value) => !value)}
             weather={weather}
@@ -256,6 +291,7 @@ function App() {
             chokepoint={chokepoint}
             transits={portWatch.transits[chokepoint.id]}
             portWatchLive={portWatch.status === 'live'}
+            portWatchError={portWatch.error}
           />
           <ChartProbe
             chokepoint={chokepoint}

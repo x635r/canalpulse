@@ -22,6 +22,7 @@ import { chokepoints } from '../data/chokepoints'
 import { oceanLayers, type OceanLayerId } from '../data/oceanLayers'
 import type { BuoyObservation, SeismicEvent } from '../data/oceanObservations'
 import { buildTssGeometry, TSS_SPECS } from '../lib/tss'
+import { queueStats } from '../lib/queueStats'
 import { bearingBetween, circlePolygon, clamp, pathLength, pointAlong } from '../lib/geo'
 import { getReconState } from '../lib/blockade'
 import { chartStyle } from '../lib/mapStyle'
@@ -42,6 +43,8 @@ interface MapCanvasProps {
   selectedId: string
   mode: MapMode
   onSelectVessel: (id: string) => void
+  /** Called with the live AIS vessel under the cursor, or null on empty water. */
+  onSelectLiveVessel?: (mmsi: string | null) => void
   onSelectChokepoint?: (id: ChokepointId) => void
   reconProgress: number
   /** Active ocean data layers (rasters + observation points). */
@@ -51,6 +54,8 @@ interface MapCanvasProps {
   quakes: SeismicEvent[]
   /** Playback frame of recorded AIS positions, or null for live. */
   trackFrame?: { mmsi: string; lon: number; lat: number }[] | null
+  /** MMSI of the live vessel currently being inspected, for highlight rings. */
+  selectedLiveMmsi?: string | null
   /** Playback multiplier over real time. 1 = true real-time. */
   timeScale: number
   onMapReady?: (map: MapLibreMap) => void
@@ -125,26 +130,44 @@ function heatFeatures(vessels: Vessel[], chokepoint: Chokepoint): FeatureCollect
   return featureCollection(points)
 }
 
-/** Build a GIBS WMS tile template; MapLibre substitutes {bbox-epsg-3857}. */
+/**
+ * Build a GIBS WMS tile template.
+ *
+ * MapLibre replaces the literal token `{bbox-epsg-3857}` in each tile URL. It
+ * does that by plain string substitution, so the token must reach the URL
+ * unencoded. `URLSearchParams` percent-encodes the braces to `%7B…%7D`, which
+ * GIBS does not recognise: it answers HTTP 200 with a ServiceExceptionReport
+ * body instead of an image, and every raster layer silently renders nothing.
+ * Verified against the live service:
+ *
+ *   BBOX=-20037508,…,20037508  → 200 image/png   (29,633 bytes)
+ *   BBOX=%7Bbbox-epsg-3857%7D  → 200 text/xml    (ServiceExceptionReport)
+ *
+ * Hence the manual query string: only real values get encoded.
+ */
 function oceanTileUrl(layerId: OceanLayerId): string | null {
   const def = oceanLayers.find((entry) => entry.id === layerId)
   if (!def?.wms || !def.wmsLayer) return null
   const date = new Date(Date.now() - (def.timeOffsetDays ?? 3) * 86_400_000)
   const stamp = date.toISOString().slice(0, 10)
-  const params = new URLSearchParams({
-    SERVICE: 'WMS',
-    REQUEST: 'GetMap',
-    VERSION: '1.3.0',
-    LAYERS: def.wmsLayer,
-    FORMAT: 'image/png',
-    TRANSPARENT: 'TRUE',
-    WIDTH: '256',
-    HEIGHT: '256',
-    CRS: 'EPSG:3857',
-    BBOX: '{bbox-epsg-3857}',
-    TIME: stamp,
-  })
-  return `${def.wms}?${params.toString()}`
+
+  const fixed = [
+    ['SERVICE', 'WMS'],
+    ['REQUEST', 'GetMap'],
+    ['VERSION', '1.3.0'],
+    ['LAYERS', def.wmsLayer],
+    ['FORMAT', 'image/png'],
+    ['TRANSPARENT', 'TRUE'],
+    ['WIDTH', '256'],
+    ['HEIGHT', '256'],
+    ['CRS', 'EPSG:3857'],
+    ['TIME', stamp],
+  ]
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join('&')
+
+  // The bbox token stays literal; it is the last parameter on purpose.
+  return `${def.wms}?${fixed}&BBOX={bbox-epsg-3857}`
 }
 
 /** Build inbound/outbound/separation polygons for the active waterway. */
@@ -200,7 +223,7 @@ function quakeFeatures(quakes: SeismicEvent[]): FeatureCollection {
   )
 }
 
-function liveAisFeatures(vessels: Vessel[]): FeatureCollection {
+function liveAisFeatures(vessels: Vessel[], selectedMmsi?: string | null): FeatureCollection {
   const features: Feature[] = []
   for (const vessel of vessels) {
     if (!vessel.position) continue
@@ -208,11 +231,17 @@ function liveAisFeatures(vessels: Vessel[]): FeatureCollection {
       type: 'Feature',
       properties: {
         id: vessel.id,
+        // The click handler resolves the selection by MMSI, which is the AIS
+        // identifier rather than the app's composite id.
+        mmsi: vessel.mmsi,
         name: vessel.name,
         type: vessel.type,
         heading: vessel.heading,
         sog: vessel.speed,
         status: vessel.status,
+        draft: vessel.draft,
+        destination: vessel.destination,
+        selected: vessel.mmsi === selectedMmsi ? 1 : 0,
         color: vesselTypes[vessel.type].color,
       },
       geometry: { type: 'Point', coordinates: vessel.position },
@@ -399,11 +428,13 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     mode,
     onSelectVessel,
     onSelectChokepoint,
+    onSelectLiveVessel,
     reconProgress,
     activeOceanLayers,
     buoys,
     quakes,
     trackFrame,
+    selectedLiveMmsi,
     timeScale,
     onMapReady,
   },
@@ -434,6 +465,10 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   useEffect(() => {
     gateClickRef.current = onSelectChokepoint
   }, [onSelectChokepoint])
+  const liveClickRef = useRef(onSelectLiveVessel)
+  useEffect(() => {
+    liveClickRef.current = onSelectLiveVessel
+  }, [onSelectLiveVessel])
   const blockadeHullRef = useRef<HTMLElement | null>(null)
   const onMapReadyRef = useRef(onMapReady)
   useEffect(() => {
@@ -604,19 +639,38 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       ;(window as typeof window & { __canalMap?: MapLibreMap }).__canalMap = map
     }
     onMapReadyRef.current?.(map)
-    map.on('error', (event) => {
-      const sourceId = (event as { sourceId?: string }).sourceId ?? ''
-      if (
-        sourceId !== BATHY_SOURCE &&
-        sourceId !== BATHY_GLOBAL_SOURCE &&
-        sourceId !== SEAMARK_SOURCE &&
-        sourceId !== 'openmaptiles' &&
-        !String(event.error?.message ?? '').includes('429') &&
-        !String(event.error?.message ?? '').includes('Failed to fetch')
-      ) {
-        console.warn('[CanalPulse chart]', event.error)
-      }
-    })
+      map.on('error', (event) => {
+        const sourceId = (event as { sourceId?: string }).sourceId ?? ''
+        if (
+          sourceId !== BATHY_SOURCE &&
+          sourceId !== BATHY_GLOBAL_SOURCE &&
+          sourceId !== SEAMARK_SOURCE &&
+          sourceId !== 'openmaptiles' &&
+          !String(event.error?.message ?? '').includes('429') &&
+          !String(event.error?.message ?? '').includes('Failed to fetch')
+        ) {
+          console.warn('[CanalPulse chart]', event.error)
+        }
+      })
+
+      // Live AIS hulls are rendered as a GeoJSON circle layer, so they carry no
+      // DOM element to click. There was no map click handler at all before, which
+      // made every live vessel unreachable: the only selectable hulls were the
+      // sandbox DOM markers. Query the rendered features instead.
+      map.on('click', (event) => {
+        const handler = liveClickRef.current
+        if (!handler) return
+        if (!map.getLayer(LIVE_AIS_LAYER)) return
+        const hits = map.queryRenderedFeatures(event.point, { layers: [LIVE_AIS_LAYER] })
+        const mmsi = hits[0]?.properties?.mmsi
+        handler(typeof mmsi === 'string' ? mmsi : null)
+      })
+      map.on('mouseenter', LIVE_AIS_LAYER, () => {
+        map.getCanvas().style.cursor = 'pointer'
+      })
+      map.on('mouseleave', LIVE_AIS_LAYER, () => {
+        map.getCanvas().style.cursor = ''
+      })
 
     map.on('load', () => {
       loadedRef.current = true
@@ -1014,11 +1068,26 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         type: 'circle',
         source: LIVE_AIS_SOURCE,
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 2, 8, 4, 12, 6.5],
+          'circle-radius': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            4,
+            ['case', ['==', ['get', 'selected'], 1], 5, 2],
+            8,
+            ['case', ['==', ['get', 'selected'], 1], 9, 4],
+            12,
+            ['case', ['==', ['get', 'selected'], 1], 13, 6.5],
+          ],
           'circle-color': ['get', 'color'],
           'circle-opacity': 0.9,
-          'circle-stroke-color': '#03100c',
-          'circle-stroke-width': 0.6,
+          'circle-stroke-color': [
+            'case',
+            ['==', ['get', 'selected'], 1],
+            '#ffffff',
+            '#03100c',
+          ],
+          'circle-stroke-width': ['case', ['==', ['get', 'selected'], 1], 2, 0.6],
         },
       })
 
@@ -1329,9 +1398,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         ),
       )
     } else {
-      source.setData(liveAisFeatures(liveVessels ?? []))
+      source.setData(liveAisFeatures(liveVessels ?? [], selectedLiveMmsi))
     }
-  }, [trackFrame, liveVessels])
+  }, [trackFrame, liveVessels, selectedLiveMmsi])
 
   // Toggle ocean data rasters / observation layers on demand.
   useEffect(() => {
@@ -1380,12 +1449,14 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       const element = document.createElement('button')
       element.type = 'button'
       element.className = `gate-marker gate-marker--${gate.tone}`
+      // Read the queue from the same derived source as every other readout, so
+      // the global chart cannot disagree with the gate card.
       element.innerHTML = `
         <span class="gate-marker__ring"></span>
         <span class="gate-marker__body">
           <strong>${gate.index}</strong>
           <em>${gate.nameZh}</em>
-          <b>Q${gate.summary.queue}</b>
+          <b>Q${queueStats(gate).total}</b>
         </span>
       `
       element.addEventListener('click', (event) => {
@@ -1404,8 +1475,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     const map = mapRef.current
     if (!map || !loadedRef.current) return
     const source = map.getSource(LIVE_AIS_SOURCE) as GeoJSONSource | undefined
-    source?.setData(liveAisFeatures(liveVessels ?? []))
-  }, [liveVessels])
+    source?.setData(liveAisFeatures(liveVessels ?? [], selectedLiveMmsi))
+  }, [liveVessels, selectedLiveMmsi])
 
   useEffect(() => {
     // Animated markers carry their own progress, so only the selected-state

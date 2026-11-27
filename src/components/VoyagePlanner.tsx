@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Anchor, Clock, Route as RouteIcon } from 'lucide-react'
-import { PLAN_PORTS, crossTrackNm, formatDuration, matchTradeLane, planVoyage } from '../lib/voyage'
+import {
+  PLAN_PORTS,
+  crossTrackNm,
+  formatDuration,
+  matchTradeLane,
+  orientRoute,
+  planVoyage,
+} from '../lib/voyage'
+import { WATERWAY_CAPACITY, capacityFor, regimeLabel } from '../lib/waterwayCapacity'
 import { chokepoints } from '../data/chokepoints'
 import type { TransitMap } from '../data/portwatch'
 
@@ -23,9 +31,15 @@ export function VoyagePlanner({ transits }: { transits: TransitMap }) {
     // Use a published trade lane when one connects these ports, so the route is
     // navigable instead of a great circle that crosses land.
     const lane = matchTradeLane(fromId, toId)
-    const via = lane ? lane.via : []
-    const waterwayIds = lane
-      ? lane.waterways
+    // A lane's waypoints are stored in one canonical direction. Sailing it
+    // backwards used to walk to the far end and then jump straight back to the
+    // destination, which read as Singapore→Rotterdam = 18,348 NM instead of
+    // ~7,900. `orientRoute` mirrors the sequence when the request runs against
+    // the stored direction.
+    const oriented = lane ? orientRoute(lane, from.coord) : null
+    const via = oriented ? oriented.via : []
+    const waterwayIds = oriented
+      ? oriented.waterways
       : chokepoints
           .map((cp) => ({
             id: cp.id,
@@ -44,10 +58,12 @@ export function VoyagePlanner({ transits }: { transits: TransitMap }) {
         coord: cp.center,
         dailyTransits: transits[cp.id] ? transits[cp.id]!.total / 365 : 0,
         transitHours: cp.summary.transitHours,
-        capacityPerDay:
-          cp.channel.lockChambers > 0
-            ? cp.channel.lockChambers * 12
-            : Math.round(24 / Math.max(cp.summary.transitHours / 6, 0.5)),
+        // Capacity is a published ceiling, never inferred from transit time.
+        // Open straits report 0, which tells the queue model not to run at all:
+        // continuous TSS passage has no slot to wait for.
+        capacityPerDay: capacityFor(cp.id),
+        regime: regimeLabel(cp.id),
+        capacityBasis: WATERWAY_CAPACITY[cp.id].basis,
       }))
 
     // The lane's `via` points already trace the navigable route and include the

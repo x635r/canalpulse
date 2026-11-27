@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { chokepoints } from '../data/chokepoints'
+import { queueStats } from '../lib/queueStats'
 
 const sources = [
   {
@@ -146,7 +147,7 @@ export function SourcesDrawer({ open, onClose }: { open: boolean; onClose: () =>
           </p>
           <div className="drawer-meta">
             <span><em>NODES</em>{String(chokepoints.length).padStart(2, '0')}</span>
-            <span><em>QUEUE SAMPLE</em>{chokepoints.reduce((sum, entry) => sum + entry.summary.queue, 0)} HULLS</span>
+            <span><em>QUEUE SAMPLE</em>{chokepoints.reduce((sum, entry) => sum + queueStats(entry).total, 0)} HULLS</span>
             <span><em>ARCHIVE</em>2021 / EVER GIVEN</span>
           </div>
         </div>

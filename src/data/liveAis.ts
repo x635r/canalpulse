@@ -1,4 +1,4 @@
-import type { Vessel, VesselTypeId } from '../types'
+import type { HullClass, Vessel } from '../types'
 import { vesselTypes } from './fleet'
 
 /**
@@ -68,18 +68,55 @@ function navStatusToVesselStatus(navStat: number): Vessel['status'] {
   return 'underway'
 }
 
-function classify(shipType: number, draughtM: number): VesselTypeId {
-  // AIS ship type codes: 70-79 cargo, 80-89 tanker, 90+ other
+/**
+ * AIS heading, falling back to course over ground.
+ *
+ * `heading` is 511 when the vessel does not transmit a gyro heading, and both
+ * heading and COG use 360 for "not available". Passed through raw, 511 renders
+ * as a meaningless bearing, so fall back to the reported COG and finally to 0.
+ */
+export function validHeading(heading?: number, cog?: number): number {
+  if (heading !== undefined && heading >= 0 && heading < 360) return heading
+  if (cog !== undefined && cog >= 0 && cog < 360) return cog
+  return 0
+}
+
+/**
+ * Map an AIS ship-type code onto a hull class.
+ *
+ * Verified against the live Baltic feed (876 vessels):
+ *
+ *   70 Cargo 33%  ·  60 Passenger 17%  ·  80 Tanker 14%  ·  52 Tug 11%
+ *   90 Other  7%  ·  50 Pilot 7%       ·  0 Not available 2%  ·  rest <2%
+ *
+ * Two things follow, and the previous implementation got both wrong:
+ *
+ *  - Codes 70 and 80 are generic "cargo" and "tanker". Nothing in AIS says
+ *    container vs bulker, or VLCC vs LR1, so draft is the only available
+ *    discriminator and the longitude of the guess has to be stated. A tanker
+ *    drawing 16 m or more is treated as VLCC-class because that draft is above
+ *    an LR2's loaded range; a cargo ship drawing 13 m or more is treated as a
+ *    container ship because a loaded bulker of that size is rare in the Baltic.
+ *    Both are inferences, not readings.
+ *
+ *  - Passenger, tug, pilot, SAR, dredger, fishing and "other" are a large share
+ *    of the feed and have no honest mapping onto cargo hull classes. They were
+ *    all falling through to `container`, which mislabelled 53% of vessels and
+ *    gave them a container ship's draft and block coefficient in the UKC panel.
+ *    They now report `other`.
+ *
+ * Distinct codes 71-74 are the "cargo, hazardous category A-D" sub-types and
+ * 81-84 the tanker equivalents; those are still cargo/tanker, not gas carriers,
+ * so they are classified by draft like the generic codes.
+ */
+export function classify(shipType: number, draughtM: number): HullClass {
   if (shipType >= 80 && shipType <= 89) {
-    if (draughtM >= 15) return 'vlcc'
-    return 'lng'
+    return draughtM >= 16 ? 'vlcc' : 'lng'
   }
   if (shipType >= 70 && shipType <= 79) {
-    if (draughtM >= 14) return 'container'
-    return 'bulk'
+    return draughtM >= 13 ? 'container' : 'bulk'
   }
-  if (draughtM >= 15) return 'vlcc'
-  return 'container'
+  return 'other'
 }
 
 export async function fetchLiveAis(signal?: AbortSignal): Promise<LiveAisSnapshot> {
@@ -99,7 +136,11 @@ export async function fetchLiveAis(signal?: AbortSignal): Promise<LiveAisSnapsho
       mmsi: p.mmsi,
       sog: p.sog ?? 0,
       cog: p.cog ?? 0,
-      heading: p.heading ?? p.cog ?? 0,
+      // AIS reserves 511 for "heading not available" and 360 for COG. Both were
+      // passed through as real bearings, so those hulls pointed due north (511 %
+      // 360 = 151 actually, but still nonsense) instead of keeping their last
+      // known orientation.
+      heading: validHeading(p.heading, p.cog),
       navStat: p.navStat ?? 0,
       lon,
       lat,
@@ -149,7 +190,10 @@ export function liveAisToVessels(snapshot: LiveAisSnapshot): Vessel[] {
       loa: meta.loa,
       beam: meta.beam,
       draft: draught > 0 ? draught : meta.draft,
-      dwt: info?.shipType ? `TYPE ${info.shipType}` : 'AIS LIVE',
+      // `dwt` used to be filled with `TYPE 70`, which is an AIS code, not a
+      // tonnage, and \u2014 worse \u2014 differs per vessel while the field reads as a
+      // capacity. AIS publishes no DWT, so say so.
+      dwt: 'AIS —',
       speed: pos.sog,
       destination: info?.destination || '—',
       origin: info?.callsign ? `CS ${info.callsign}` : 'AIS',

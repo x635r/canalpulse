@@ -24,9 +24,11 @@ const MapCanvas = lazy(() =>
   import('./MapCanvas').then((mod) => ({ default: mod.MapCanvas })),
 )
 import { VesselDetail } from './VesselDetail'
+import { LiveVesselCard } from './LiveVesselCard'
 import { OceanPanel } from './OceanPanel'
 import { ChartGraticule } from './ChartGraticule'
 import { hasTss } from '../lib/tss'
+import { queueStats } from '../lib/queueStats'
 import { useChartProbe } from '../lib/useChartProbe'
 import type { LiveAisState } from '../lib/useLiveAis'
 import type { OceanObservationState } from '../lib/useOceanObservations'
@@ -168,6 +170,9 @@ export function ChartStage({
   oceanObservations,
   trackFrame,
   liveAis,
+  selectedLiveMmsi,
+  selectedLiveVessel,
+  onSelectLiveVessel,
   liveAisOn,
   onToggleLiveAis,
   weather,
@@ -189,6 +194,9 @@ export function ChartStage({
   oceanObservations: OceanObservationState
   trackFrame: { mmsi: string; lon: number; lat: number }[] | null
   liveAis: LiveAisState
+  selectedLiveMmsi: string | null
+  selectedLiveVessel: Vessel | null
+  onSelectLiveVessel: (mmsi: string | null) => void
   liveAisOn: boolean
   onToggleLiveAis: () => void
   weather: WeatherSnapshot & { weatherLabel: string }
@@ -199,6 +207,8 @@ export function ChartStage({
   const [mapInstance, setMapInstance] = useState<MapLibreMap | null>(null)
   const { graticule, scale } = useChartProbe(mapInstance)
   const recon = getReconState(reconProgress)
+  // One source of truth for the anchorage readouts: the wait matrix.
+  const queue = queueStats(chokepoint)
   const modeLabel = modeMeta.find((entry) => entry.id === mode)
   const activeStatus =
     mode === 'recon'
@@ -286,6 +296,8 @@ export function ChartStage({
           mode={mode}
           onSelectVessel={onSelectVessel}
           onSelectChokepoint={onSelectChokepoint}
+          selectedLiveMmsi={selectedLiveMmsi}
+          onSelectLiveVessel={onSelectLiveVessel}
           reconProgress={reconProgress}
           timeScale={timeScale}
           activeOceanLayers={activeOceanLayers}
@@ -458,12 +470,22 @@ export function ChartStage({
           />
         )}
 
+        {selectedLiveVessel && (
+          <LiveVesselCard vessel={selectedLiveVessel} onClose={() => onSelectLiveVessel(null)} />
+        )}
+
         <ChartGraticule graticule={graticule} scale={scale} />
 
         <div className="map-footer-line">
           <span className="map-footer-sync">
             <i />
-            FEED SYNC {weather.status === 'live' ? weather.time : '06:42'}:{weather.status === 'live' ? '00' : '18'}Z
+            {/* Used to print a fabricated "06:42:18Z" whenever weather was not
+                live. Say what the timestamp actually belongs to. */}
+            {weather.status === 'live'
+              ? `WX OBS ${weather.time}Z`
+              : weather.status === 'cached'
+                ? `WX CACHED ${weather.time}Z`
+                : 'WX UNAVAILABLE'}
           </span>
           <button type="button" onClick={onOpenSources}>
             © OPENSTREETMAP / OPENFREEMAP · EMODNET / GEBCO · OPEN-METEO
@@ -482,14 +504,14 @@ export function ChartStage({
         <div className="map-data-strip">
           <div>
             <span>QUEUE</span>
-            <strong>{mode === 'recon' ? recon.queue : chokepoint.summary.queue}</strong>
+            <strong>{mode === 'recon' ? recon.queue : queue.total}</strong>
           </div>
           <div>
             <span>AVG WAIT</span>
             {mode === 'recon' ? (
               <strong>—</strong>
             ) : (
-              <strong>{chokepoint.summary.avgWaitHours.toFixed(1)}<small>H</small></strong>
+              <strong>{queue.avgWaitHours.toFixed(1)}<small>H</small></strong>
             )}
           </div>
           <div>

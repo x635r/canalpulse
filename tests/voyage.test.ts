@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { crossTrackNm, formatDuration, planVoyage, queueHours } from '../src/lib/voyage'
+import { crossTrackNm, formatDuration, orientRoute, planVoyage, queueHours } from '../src/lib/voyage'
+import { haversineKm } from '../src/lib/geo'
 
 const base = {
   waypoints: [
@@ -149,5 +150,53 @@ describe('crossTrackNm', () => {
     // Singapore -> Shanghai passes close to the Malacca approaches.
     const d = crossTrackNm([103.82, 1.26], [121.47, 31.23], [104.2, 1.4])
     expect(d.deviationNm).toBeLessThan(250)
+  })
+})
+
+describe('orientRoute', () => {
+  // Regression: a trade lane stores its waypoints in one canonical direction.
+  // Sailing it backwards walked to the far end and jumped back to the
+  // destination, reporting Singapore -> Rotterdam as 18,348 NM instead of
+  // ~7,900 NM.
+  const lane = {
+    id: 'test',
+    name: 'ASIA — EUROPE',
+    nameZh: '亚欧',
+    via: [
+      { name: 'GIBRALTAR', coord: [-5.6, 35.95] as [number, number] },
+      { name: 'SUEZ', coord: [32.55, 29.97] as [number, number] },
+      { name: 'MALACCA', coord: [100.3, 3.0] as [number, number] },
+    ],
+    waterways: ['gibraltar', 'suez', 'malacca'],
+    referenceNm: 8300,
+  }
+
+  it('keeps a lane in order when starting from its first waypoint', () => {
+    const out = orientRoute(lane, [-5.6, 35.95])
+    expect(out.via.map((v) => v.name)).toEqual(['GIBRALTAR', 'SUEZ', 'MALACCA'])
+    expect(out.waterways).toEqual(['gibraltar', 'suez', 'malacca'])
+  })
+
+  it('reverses the lane when starting from its last waypoint', () => {
+    const out = orientRoute(lane, [100.3, 3.0])
+    expect(out.via.map((v) => v.name)).toEqual(['MALACCA', 'SUEZ', 'GIBRALTAR'])
+    expect(out.waterways).toEqual(['malacca', 'suez', 'gibraltar'])
+  })
+
+  it('does not mutate the stored lane', () => {
+    orientRoute(lane, [100.3, 3.0])
+    expect(lane.via[0].name).toBe('GIBRALTAR')
+    expect(lane.waterways[0]).toBe('gibraltar')
+  })
+
+  it('yields a forward and reverse distance that match', () => {
+    const forward = orientRoute(lane, [-5.6, 35.95])
+    const reverse = orientRoute(lane, [100.3, 3.0])
+    const sum = (via: { coord: [number, number] }[]) => {
+      let total = 0
+      for (let i = 1; i < via.length; i += 1) total += haversineKm(via[i - 1].coord, via[i].coord)
+      return total
+    }
+    expect(sum(forward.via)).toBeCloseTo(sum(reverse.via), 6)
   })
 })

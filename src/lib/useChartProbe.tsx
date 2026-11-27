@@ -30,9 +30,19 @@ function formatDistance(metres: number) {
   return `${Math.round(metres)} M`
 }
 
-/** Metres per pixel at the given latitude and zoom, Web Mercator. */
+/**
+ * Metres per pixel at the given latitude and zoom, Web Mercator.
+ *
+ * `156543.03392` is the world circumference at the equator divided by a
+ * **256 px** tile. MapLibre GL renders 512 px tiles, so it is exactly half that
+ * per CSS pixel, and using the 256 px constant drew every scale bar at 2× the
+ * true distance — reading "1.0 NM" for what was really 0.5 NM. On a nautical
+ * chart a wrong scale is worse than no scale.
+ */
+const METRES_PER_PIXEL_ZOOM0 = 156543.03392 / 2
+
 function metresPerPixel(lat: number, zoom: number) {
-  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom)
+  return (METRES_PER_PIXEL_ZOOM0 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom)
 }
 
 export function useChartProbe(map: MapLibreMap | null) {

@@ -1,6 +1,7 @@
-import type { Chokepoint, ChokepointId, Vessel, VesselTypeId, VesselTypeMeta } from '../types'
+import type { Chokepoint, ChokepointId, Vessel, HullClass, VesselTypeId, VesselTypeMeta } from '../types'
+import { depthEnvelope } from '../lib/nautical'
 
-export const vesselTypes: Record<VesselTypeId, VesselTypeMeta> = {
+export const vesselTypes: Record<HullClass, VesselTypeMeta> = {
   container: {
     id: 'container',
     code: 'CT',
@@ -52,6 +53,22 @@ export const vesselTypes: Record<VesselTypeId, VesselTypeMeta> = {
     draft: 21.5,
     capacity: '318,000 DWT',
     description: 'Very large crude carrier',
+  },
+  // Non-cargo AIS traffic. It gets a neutral grey on purpose: painting a pilot
+  // boat or a ferry in container-teal is how 53% of the Baltic feed ended up
+  // mislabelled. Dimensions are generic because AIS provides them per vessel.
+  other: {
+    id: 'other',
+    code: 'OT',
+    label: 'Other',
+    labelZh: '其他船型',
+    color: '#93a8a1',
+    softColor: 'rgba(147, 168, 161, 0.16)',
+    loa: 60,
+    beam: 14,
+    draft: 4,
+    capacity: 'AIS —',
+    description: 'Passenger / tug / pilot / other non-cargo traffic',
   },
 }
 
@@ -243,8 +260,13 @@ function jitterAround(
 
 function queueBuckets(random: () => number, type: VesselTypeId, chokepoint: Chokepoint) {
   const vessel = vesselTypes[type]
-  const maximum = Math.min(vessel.draft, chokepoint.depth.authorizedDraft - 0.1)
-  return Number((maximum * draftBias[type] - random() * 0.75).toFixed(1))
+  // Cap on the depth model's own physical ceiling, not the published authorised
+  // draft: at Malacca the published 23.8 m exceeds what the charted depth, tide
+  // and minimum UKC actually allow (22.65 m), so using it produced vessels the
+  // app then flagged as NO-GO against its own limit.
+  const physicalCeiling = depthEnvelope(chokepoint.depth).maxDraft
+  const maximum = Math.min(vessel.draft, physicalCeiling - 0.1)
+  return Number((Math.max(maximum, 4) * draftBias[type] - random() * 0.75).toFixed(1))
 }
 
 export function generateFleet(chokepoint: Chokepoint): Vessel[] {

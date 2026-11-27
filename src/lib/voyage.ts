@@ -82,6 +82,10 @@ export interface VoyageInput {
  * traffic increases.
  *
  * Wq = rho / (2 * mu * (1 - rho)), where mu is the service rate.
+ *
+ * `capacityPerDay = 0` means the waterway has no slot to queue for (an open
+ * strait under continuous TSS passage) and the function returns 0, so callers
+ * add only the real transit time.
  */
 export function queueHours(dailyTransits: number, capacityPerDay: number): number {
   if (dailyTransits <= 0 || capacityPerDay <= 0) return 0
@@ -128,10 +132,19 @@ export function planVoyage(input: VoyageInput): VoyagePlan {
   for (const waterway of waterways) {
     const queue = queueHours(waterway.dailyTransits, waterway.capacityPerDay)
     waterwayHours += waterway.transitHours + queue
-    assumptions.push(
-      `${waterway.name}: 过境 ${waterway.transitHours.toFixed(1)}h + 候泊 ${queue.toFixed(1)}h` +
-        (waterway.dailyTransits > 0 ? ` (日均 ${waterway.dailyTransits.toFixed(1)} 艘)` : ''),
-    )
+
+    if (waterway.capacityPerDay <= 0) {
+      // Open strait: no slot queue exists, only the through-passage time.
+      assumptions.push(
+        `${waterway.name}: 连续通航，仅计过境 ${waterway.transitHours.toFixed(1)}h（无槽位排队）` +
+          (waterway.dailyTransits > 0 ? ` (日均 ${waterway.dailyTransits.toFixed(1)} 艘)` : ''),
+      )
+    } else {
+      assumptions.push(
+        `${waterway.name}: 过境 ${waterway.transitHours.toFixed(1)}h + 候泊 ${queue.toFixed(1)}h` +
+          ` (日均 ${waterway.dailyTransits.toFixed(1)} 艘 / 通行能力 ${waterway.capacityPerDay} 艘·日)` ,
+      )
+    }
   }
 
   const totalHours = steamingHours + waterwayHours
@@ -349,4 +362,35 @@ const LANE_PAIRS: Record<string, string> = {
 export function matchTradeLane(fromId: string, toId: string): TradeLane | null {
   const id = LANE_PAIRS[`${fromId}|${toId}`]
   return id ? (TRADE_LANES.find((lane) => lane.id === id) ?? null) : null
+}
+
+/**
+ * Orient a trade lane so it runs from the given origin.
+ *
+ * `via` waypoints and `waterways` are both stored in one canonical direction.
+ * Sailing the lane in reverse — Singapore to Rotterdam on the Asia–Europe lane
+ * whose waypoints start at Gibraltar — made the route run to the last waypoint
+ * and then straight back to the destination, so the planner reported 18,348 NM
+ * for a voyage that is ~7,900 NM. The reverse of a route is the reversed
+ * sequence, which is what this returns.
+ *
+ * The decision is made by comparing great-circle distance from the origin to
+ * the lane's first and last waypoint, so it does not depend on the port pair
+ * table happening to list both directions.
+ */
+export function orientRoute(
+  lane: TradeLane,
+  from: [number, number],
+): { via: { name: string; coord: [number, number] }[]; waterways: string[] } {
+  if (lane.via.length === 0) {
+    return { via: [], waterways: [...lane.waterways] }
+  }
+
+  const toFirst = haversineKm(from, lane.via[0].coord)
+  const toLast = haversineKm(from, lane.via[lane.via.length - 1].coord)
+  if (toFirst <= toLast) {
+    return { via: [...lane.via], waterways: [...lane.waterways] }
+  }
+
+  return { via: [...lane.via].reverse(), waterways: [...lane.waterways].reverse() }
 }

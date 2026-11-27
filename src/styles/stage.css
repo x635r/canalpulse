@@ -1772,3 +1772,275 @@
   background: rgba(216, 184, 110, 0.45);
   border-color: #d8b86e;
 }
+
+/* ---------------------------------------------------------------------------
+   Root fault screen.
+   Last-resort boundary so a throw anywhere in the shell leaves a recoverable
+   page instead of an empty document.
+   --------------------------------------------------------------------------- */
+.root-fault {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(24, 62, 55, 0.55), transparent 60%),
+    #040a09;
+}
+
+.root-fault__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 460px;
+  padding: 26px 28px;
+  border: 1px dashed rgba(255, 127, 95, 0.35);
+  background: rgba(24, 11, 8, 0.72);
+}
+
+.root-fault__kicker {
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--alert);
+}
+
+.root-fault__title {
+  font-family: var(--font-narrow);
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink-strong);
+}
+
+.root-fault__message {
+  margin: 0;
+  max-width: 48ch;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1.65;
+  color: var(--ink-dim);
+  word-break: break-word;
+}
+
+.root-fault__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.root-fault__actions button {
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 127, 95, 0.4);
+  background: rgba(255, 127, 95, 0.1);
+  color: var(--alert-soft);
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.root-fault__actions button.is-secondary {
+  border-color: rgba(143, 183, 165, 0.4);
+  background: rgba(143, 183, 165, 0.08);
+  color: var(--ink-normal);
+}
+
+.root-fault__actions button:hover {
+  background: rgba(255, 127, 95, 0.2);
+}
+
+.root-fault__hint {
+  font-family: var(--font-cn);
+  font-size: 9px;
+  line-height: 1.7;
+  font-style: normal;
+  color: var(--ink-faint);
+}
+
+/* Scenario fallback notice: states plainly that the numbers below are not a
+   live statistic. */
+.fallback-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 8px;
+  padding: 7px 9px;
+  border-left: 2px solid rgba(216, 184, 110, 0.55);
+  background: rgba(216, 184, 110, 0.07);
+  font-family: var(--font-cn);
+  font-size: 9px;
+  line-height: 1.6;
+  color: var(--ink-dim);
+}
+
+.fallback-banner__tag {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 6.5px;
+  letter-spacing: 0.12em;
+  color: var(--warn, #d8b86e);
+}
+
+/* Published draft conflicting with the depth model. */
+.depth-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 2px solid rgba(255, 131, 104, 0.5);
+  background: rgba(255, 131, 104, 0.07);
+  font-family: var(--font-cn);
+  font-size: 8.5px;
+  line-height: 1.6;
+  color: var(--ink-dim);
+}
+
+.depth-conflict svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--alert);
+}
+
+/* Live AIS vessel card, opened by clicking a hull on the chart. */
+.live-vessel-card {
+  position: absolute;
+  right: 18px;
+  bottom: 132px;
+  z-index: 6;
+  width: 268px;
+  padding: 11px 12px;
+  border: 1px solid rgba(104, 223, 195, 0.22);
+  background: rgba(4, 15, 13, 0.92);
+  backdrop-filter: blur(7px);
+}
+
+.live-vessel-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(104, 223, 195, 0.12);
+}
+
+.live-vessel-card__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 3px;
+  border-radius: 50%;
+}
+
+.live-vessel-card__head div {
+  flex: 1;
+  min-width: 0;
+}
+
+.live-vessel-card__head strong {
+  display: block;
+  font-family: var(--font-narrow);
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-vessel-card__head em {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 6.5px;
+  font-style: normal;
+  letter-spacing: 0.08em;
+  color: var(--ink-faint);
+}
+
+.live-vessel-card__head button {
+  flex: none;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.live-vessel-card__head button:hover {
+  color: var(--ink-strong);
+}
+
+.live-vessel-card__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px 6px;
+  margin: 9px 0 0;
+}
+
+.live-vessel-card__grid div {
+  min-width: 0;
+}
+
+.live-vessel-card__grid dt {
+  font-family: var(--font-mono);
+  font-size: 6px;
+  letter-spacing: 0.1em;
+  color: var(--ink-faint);
+}
+
+.live-vessel-card__grid dd {
+  margin: 1px 0 0;
+  font-family: var(--font-narrow);
+  font-size: 12px;
+  color: var(--ink-strong);
+}
+
+.live-vessel-card__grid dd small {
+  margin-left: 2px;
+  font-size: 7px;
+  color: var(--ink-dim);
+}
+
+.live-vessel-card__grid dd.is-text {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.live-vessel-card__foot {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(104, 223, 195, 0.12);
+}
+
+.live-vessel-card__tag {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 6px;
+  letter-spacing: 0.12em;
+  color: #68dfc3;
+}
+
+.live-vessel-card__foot em {
+  font-family: var(--font-cn);
+  font-size: 8px;
+  font-style: normal;
+  line-height: 1.55;
+  color: var(--ink-faint);
+}
+
+/* Degraded feed indicator in the header. */
+.feed-state.is-degraded {
+  color: var(--warn, #d8b86e);
+}
+
+.live-pip.is-degraded {
+  background: var(--warn, #d8b86e);
+  box-shadow: 0 0 6px rgba(216, 184, 110, 0.7);
+}

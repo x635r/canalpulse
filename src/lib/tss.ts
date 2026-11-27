@@ -121,6 +121,11 @@ function offsetPoint(point: LngLat, bearingDeg: number, distanceM: number): LngL
  *
  * Returns three ribbons: inbound lane, outbound lane, and the separation zone
  * between them. Each is a closed ring suitable for a MapLibre fill layer.
+ *
+ * The centreline is the axis of the **separation zone**, so the outer edge of a
+ * directional lane sits at `separation/2 + laneWidth` from it — not
+ * `separation/2 + laneWidth/2`. Using the half-width drew Dover at 3 km across
+ * instead of 6 km, i.e. every lane 40–45% too narrow.
  */
 export function buildTssGeometry(
   centreline: LngLat[],
@@ -130,9 +135,20 @@ export function buildTssGeometry(
   outbound: LngLat[]
   separation: LngLat[]
 } {
-  const halfLane = spec.laneWidthM / 2
   const halfSep = spec.separationM / 2
-  const totalOffset = halfSep + halfLane
+  /**
+   * Distance from the centreline to the outer edge of a directional lane.
+   *
+   * - Two-way TSS: the centreline is the axis of the separation zone, so the
+   *   lane runs a further full `laneWidth` beyond the zone edge.
+   * - Single channel (separation 0): the centreline is the channel axis, and
+   *   `laneWidth` is the whole channel, so the edge sits at half of it.
+   *
+   * Collapsing both into `halfSep + laneWidth/2` is what drew Dover at 3 km
+   * instead of 6 km; collapsing both into `halfSep + laneWidth` would instead
+   * draw Suez at 410 m instead of 205 m.
+   */
+  const outerOffset = halfSep > 0 ? halfSep + spec.laneWidthM : spec.laneWidthM / 2
 
   const leftEdge: LngLat[] = []
   const rightEdge: LngLat[] = []
@@ -147,13 +163,14 @@ export function buildTssGeometry(
     const course = bearingBetween(behind, ahead)
 
     // Port side is course - 90, starboard is course + 90.
-    leftEdge.push(offsetPoint(point, course - 90, totalOffset))
-    rightEdge.push(offsetPoint(point, course + 90, totalOffset))
+    leftEdge.push(offsetPoint(point, course - 90, outerOffset))
+    rightEdge.push(offsetPoint(point, course + 90, outerOffset))
 
-    if (halfSep > 0) {
-      sepLeft.push(offsetPoint(point, course - 90, halfSep))
-      sepRight.push(offsetPoint(point, course + 90, halfSep))
-    }
+    // Inner edge of the directional lane: the separation-zone edge, or the
+    // channel axis when there is no separation zone.
+    const innerOffset = halfSep
+    sepLeft.push(offsetPoint(point, course - 90, innerOffset))
+    sepRight.push(offsetPoint(point, course + 90, innerOffset))
   }
 
   const inboundSide = spec.inboundSide === 'right' ? rightEdge : leftEdge

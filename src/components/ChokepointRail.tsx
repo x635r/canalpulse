@@ -2,6 +2,7 @@ import { ArrowUpRight, ChevronRight, RadioTower } from 'lucide-react'
 import type { Chokepoint, ChokepointId } from '../types'
 import { chokepoints, networkPressure, networkTotals } from '../data/chokepoints'
 import type { TransitMap } from '../data/portwatch'
+import { queueStats } from '../lib/queueStats'
 import { ChokeGlyph, Sparkline, ToneDot } from './Primitives'
 
 function pressureBand(pressure: number) {
@@ -114,6 +115,7 @@ export function ChokepointRail({
       <div className="choke-list">
         {chokepoints.map((chokepoint) => {
           const isActive = chokepoint.id === activeId
+          const queue = queueStats(chokepoint)
           return (
             <button
               className={`choke-card ${isActive ? 'is-active' : ''}`}
@@ -157,12 +159,12 @@ export function ChokepointRail({
                     <>
                       <span>
                         <em>QUEUE</em>
-                        <strong>{chokepoint.summary.queue}</strong>
+                        <strong>{queue.total}</strong>
                       </span>
                       <span>
                         <em>WAIT</em>
                         <strong>
-                          {chokepoint.summary.avgWaitHours.toFixed(1)}
+                          {queue.avgWaitHours.toFixed(1)}
                           <small>H</small>
                         </strong>
                       </span>
@@ -191,31 +193,34 @@ export function ChokepointRail({
       <div className="rail-watch">
         <div className="rail-watch__head">
           <span className="eyebrow">WATCHLIST / 运行值守</span>
-          <em>03 ACTIVE</em>
+          {/* These three items are static editorial notes, not fetched
+              notices. The "03 ACTIVE" and colour-coded tags made them read as a
+              live advisory queue. */}
+          <em>STANDING NOTES</em>
         </div>
         <div className="rail-watch__row">
           <span className="watch-index">01</span>
           <span className="watch-copy">
             <strong>SUEZ · AUTHORISED DRAFT</strong>
-            <em>SCA circular 04/2026 · 20.10m limit</em>
+            <em>刊载 20.10m · 参考 SCA 通告，未接入实时校验</em>
           </span>
-          <span className="watch-tag watch-tag--warn">WATCH</span>
+          <span className="watch-tag watch-tag--watch">REF</span>
         </div>
         <div className="rail-watch__row">
           <span className="watch-index">02</span>
           <span className="watch-copy">
             <strong>PANAMA · GATUN LEVEL</strong>
-            <em>24.62m reservoir · slot auction live</em>
+            <em>24.62m 库位为静态记录，需查 ACP 实时通告</em>
           </span>
-          <span className="watch-tag watch-tag--alert">ALERT</span>
+          <span className="watch-tag watch-tag--watch">REF</span>
         </div>
         <div className="rail-watch__row">
           <span className="watch-index">03</span>
           <span className="watch-copy">
             <strong>BOSPHORUS · VISIBILITY</strong>
-            <em>Southbound convoy +00:42 delay</em>
+            <em>能见度与编队延误无免费数据源，未接入</em>
           </span>
-          <span className="watch-tag watch-tag--watch">WATCH</span>
+          <span className="watch-tag watch-tag--watch">REF</span>
         </div>
       </div>
 
@@ -273,7 +278,9 @@ export function ChokepointRail({
 
       <div className="rail-footer">
         <span>CP–OS / REV 1.4.2</span>
-        <span>SYNC 06:42:18Z</span>
+        {/* Was the fixed string "SYNC 06:42:18Z", which implied a poll that
+            never happened. Show the render time instead. */}
+        <span>RENDER {new Date().toISOString().slice(11, 19)}Z</span>
       </div>
     </aside>
   )

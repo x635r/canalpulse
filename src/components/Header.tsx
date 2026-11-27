@@ -24,13 +24,19 @@ function useUtcClock() {
 export function Header({
   weather,
   pressure,
+  feedsLive,
+  feedsTotal,
   onOpenSources,
 }: {
   weather: WeatherSnapshot & { weatherLabel: string }
   pressure: number
+  /** Feeds currently returning data, out of the number configured. */
+  feedsLive: number
+  feedsTotal: number
   onOpenSources: () => void
 }) {
   const clock = useUtcClock()
+  const allFeedsLive = feedsLive === feedsTotal
 
   return (
     <header className="topbar">
@@ -64,11 +70,13 @@ export function Header({
           </div>
           <div className="topbar-readout topbar-readout--feed">
             <span className="mini-label">FEEDS</span>
-            <strong className="feed-state">
-              <span className="live-pip" />
-              05 / 05
+            {/* Was the literal string "05 / 05" regardless of any feed state.
+                Now it counts the sources that actually responded. */}
+            <strong className={`feed-state ${allFeedsLive ? '' : 'is-degraded'}`}>
+              <span className={`live-pip ${allFeedsLive ? '' : 'is-degraded'}`} />
+              {String(feedsLive).padStart(2, '0')} / {String(feedsTotal).padStart(2, '0')}
             </strong>
-            <span className="mini-note">PUBLIC + REPLAY</span>
+            <span className="mini-note">{allFeedsLive ? 'ALL SOURCES UP' : 'DEGRADED'}</span>
           </div>
           <div className="topbar-readout topbar-readout--weather">
             <span className="mini-label">LOCAL WX</span>

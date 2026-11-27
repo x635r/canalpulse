@@ -51,10 +51,32 @@ describe('buildTssGeometry', () => {
     }
   })
 
+  it('offsets the lane outer edge by half separation PLUS a full lane width', () => {
+    // Regression: the original code used halfSep + halfLane, which drew Dover
+    // 3 km wide instead of 6 km. A range assertion ("less than 15 km") could
+    // not catch that, so this pins the actual geometric contract.
+    const g = buildTssGeometry(line, spec)
+    const centre = line[0]
+    const outer = haversineKm(centre, g.inbound[0]) * 1000
+    const expected = spec.separationM / 2 + spec.laneWidthM
+    expect(outer).toBeCloseTo(expected, -2)
+
+    // Dover: 500 m separation half + 5000 m lane = 5.5 km to the outer edge.
+    expect(outer).toBeGreaterThan(5000)
+  })
+
+  it('offsets a single-channel waterway by half its lane width', () => {
+    // Suez has no separation zone, so the centreline is the channel axis and
+    // the edge sits at half the 205 m channel width — not the full width.
+    const suez = TSS_SPECS.suez!
+    const g = buildTssGeometry(line, suez)
+    const offset = haversineKm(line[0], g.inbound[0]) * 1000
+    expect(offset).toBeCloseTo(suez.laneWidthM / 2, -1)
+  })
+
   it('places lanes within a plausible distance of the centreline', () => {
     const g = buildTssGeometry(line, spec)
     const centre = line[0]
-    // Total offset is half separation + lane width = 6 km for Dover.
     const d = haversineKm(centre, g.inbound[0])
     expect(d).toBeGreaterThan(0.1)
     expect(d).toBeLessThan(15)

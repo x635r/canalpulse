@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { Chokepoint, VesselTypeId } from '../types'
 import { vesselTypes } from '../data/fleet'
+import { queueStats } from '../lib/queueStats'
 import { ShipGlyph } from './Primitives'
 
 type Lane = 'primary' | 'secondary'
@@ -316,7 +317,7 @@ export function ConvoyDock({ chokepoint }: { chokepoint: Chokepoint }) {
           <div className="telemetry-big">
             <span>HULLS IN TRANSIT</span>
             <strong>{String(ships.length).padStart(2, '0')}</strong>
-            <em>of {chokepoint.summary.queue + chokepoint.summary.active} tracked</em>
+            <em>of {queueStats(chokepoint).total + chokepoint.summary.active} tracked</em>
           </div>
           <div className="telemetry-bars">
             <div>

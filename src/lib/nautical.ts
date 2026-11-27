@@ -25,10 +25,10 @@
  * plan, pilot advice, or the operator's own UKC policy.
  */
 
-import type { VesselTypeId } from '../types'
+import type { HullClass } from '../types'
 
 /** Typical block coefficients by hull form. */
-export const BLOCK_COEFFICIENT: Record<VesselTypeId, number> = {
+export const BLOCK_COEFFICIENT: Record<HullClass, number> = {
   // Fine-lined, high-speed hull form.
   container: 0.65,
   // Full-form dry bulk.
@@ -37,6 +37,11 @@ export const BLOCK_COEFFICIENT: Record<VesselTypeId, number> = {
   lng: 0.7,
   // Very full crude carrier.
   vlcc: 0.85,
+  // Non-cargo traffic: tugs, ferries, pilots. Cb near 0.6 is representative of
+  // a small twin-screw hull. These vessels are not the intended subject of the
+  // UKC panel, but the panel is reachable while live AIS is on, so the value
+  // exists rather than crashing or silently reusing a cargo coefficient.
+  other: 0.6,
 }
 
 export type WaterwayClass = 'open' | 'restricted' | 'canal'
@@ -138,4 +143,48 @@ export function waterwayClassFor(straitType: string, lockChambers: number): Wate
   if (t.includes('CANAL')) return 'canal'
   if (t.includes('NARROW') || t.includes('TSS') || t.includes('CHOKE')) return 'restricted'
   return 'open'
+}
+
+/**
+ * Largest draft the depth model actually permits, and whether the published
+ * authorised draft agrees with it.
+ *
+ * Each chokepoint carries three numbers that must satisfy
+ * `chartDepth + tide - minUkc >= authorisedDraft`: the charted depth, the
+ * tidal allowance, and the operator's minimum UKC. They are sourced
+ * independently, so they can disagree — and at Malacca they did, stating a
+ * 23.8 m authorised draft while the same screen computed NO-GO for anything
+ * over 22.65 m. An app contradicting its own published limit is worse than
+ * either number being slightly off.
+ *
+ * Rather than silently overwrite a published figure, this reports both: the
+ * derived ceiling that the physics allows, and how far the published claim sits
+ * beyond it. Callers cap against the derived value and surface the conflict.
+ */
+export interface DepthEnvelope {
+  /** Maximum draft consistent with charted depth, tide and minimum UKC. */
+  maxDraft: number
+  /** Authorised draft as published by the waterway operator. */
+  publishedDraft: number
+  /** publishedDraft - maxDraft; positive means the published figure is too high. */
+  excess: number
+  /** True when the published draft violates the waterway's own UKC policy. */
+  conflict: boolean
+}
+
+export function depthEnvelope(depth: {
+  chartDepth: number
+  authorizedDraft: number
+  minUkc: number
+  tidalAllowance: number
+}): DepthEnvelope {
+  const maxDraft = depth.chartDepth + depth.tidalAllowance - depth.minUkc
+  const excess = depth.authorizedDraft - maxDraft
+  return {
+    maxDraft,
+    publishedDraft: depth.authorizedDraft,
+    excess,
+    // Below 10 cm the difference is rounding, not a data conflict.
+    conflict: excess > 0.1,
+  }
 }

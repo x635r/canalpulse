@@ -12,12 +12,24 @@ export type ChokepointId =
 
 export type VesselTypeId = 'container' | 'bulk' | 'lng' | 'vlcc'
 
+/**
+ * What a vessel can be classified as once live AIS is involved.
+ *
+ * `VesselTypeId` is the four-class hull taxonomy the sandbox and the UKC model
+ * are built on. AIS ship-type codes cannot resolve it: code 70 is "cargo, all
+ * ships of this type" and 80 is "tanker", with no field distinguishing a
+ * container ship from a bulker or a VLCC from an LR1. Non-cargo traffic —
+ * passenger ferries, tugs, pilots, SAR, fishing — has no honest mapping at all,
+ * so it is reported as `other` instead of being painted as a container ship.
+ */
+export type HullClass = VesselTypeId | 'other'
+
 export type MapMode = 'flow' | 'bathymetry' | 'anchorages' | 'recon' | 'world'
 
 export type StatusTone = 'ok' | 'watch' | 'warn' | 'alert'
 
 export interface VesselTypeMeta {
-  id: VesselTypeId
+  id: HullClass
   code: string
   label: string
   labelZh: string
@@ -80,9 +92,11 @@ export interface Chokepoint {
   queueMatrix: Record<VesselTypeId, [number, number, number, number]>
   summary: {
     active: number
-    queue: number
-    avgWaitHours: number
-    maxWaitHours: number
+    /**
+     * Queue size and dwell are NOT stored here. They derive from `queueMatrix`
+     * via `queueStats()`, because the hand-maintained copies drifted apart on
+     * three gates and produced three different numbers for one anchorage.
+     */
     throughput: number
     transitHours: number
     changePct: number
@@ -123,7 +137,7 @@ export interface Vessel {
   mmsi: string
   imo: string
   name: string
-  type: VesselTypeId
+  type: HullClass
   flag: string
   loa: number
   beam: number

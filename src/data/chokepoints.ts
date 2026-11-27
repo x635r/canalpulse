@@ -1,4 +1,4 @@
-import type { Chokepoint, ChokepointId } from '../types'
+import type { Chokepoint, ChokepointId, VesselTypeId } from '../types'
 
 export const chokepoints: Chokepoint[] = [
   {
@@ -108,9 +108,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 312,
-      queue: 47,
-      avgWaitHours: 19.4,
-      maxWaitHours: 38.6,
       throughput: 61,
       transitHours: 13.8,
       changePct: 8.4,
@@ -266,9 +263,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 126,
-      queue: 37,
-      avgWaitHours: 27.8,
-      maxWaitHours: 52.4,
       throughput: 32,
       transitHours: 10.6,
       changePct: 12.1,
@@ -399,9 +393,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 584,
-      queue: 63,
-      avgWaitHours: 6.9,
-      maxWaitHours: 24.8,
       throughput: 228,
       transitHours: 20.5,
       changePct: -2.3,
@@ -509,9 +500,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 144,
-      queue: 18,
-      avgWaitHours: 11.6,
-      maxWaitHours: 29.7,
       throughput: 48,
       transitHours: 3.8,
       changePct: 4.7,
@@ -618,9 +606,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 421,
-      queue: 54,
-      avgWaitHours: 16.2,
-      maxWaitHours: 41.5,
       throughput: 76,
       transitHours: 8.4,
       changePct: 5.6,
@@ -726,9 +711,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 512,
-      queue: 38,
-      avgWaitHours: 5.4,
-      maxWaitHours: 18.2,
       throughput: 196,
       transitHours: 3.2,
       changePct: -1.4,
@@ -833,9 +815,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 268,
-      queue: 41,
-      avgWaitHours: 13.8,
-      maxWaitHours: 34.6,
       throughput: 58,
       transitHours: 5.6,
       changePct: 9.2,
@@ -942,9 +921,6 @@ export const chokepoints: Chokepoint[] = [
     },
     summary: {
       active: 604,
-      queue: 27,
-      avgWaitHours: 4.1,
-      maxWaitHours: 14.8,
       throughput: 352,
       transitHours: 2.6,
       changePct: 0.8,
@@ -1008,11 +984,20 @@ export const networkPressure = Number(
 export const networkTotals = chokepoints.reduce(
   (totals, entry) => ({
     active: totals.active + entry.summary.active,
-    queue: totals.queue + entry.summary.queue,
+    // Derived from the wait matrix rather than `summary.queue`, which is a
+    // hand-written duplicate that had already drifted on three gates.
+    queue: totals.queue + queueMatrixTotal(entry),
     throughput: totals.throughput + entry.summary.throughput,
   }),
   { active: 0, queue: 0, throughput: 0 },
 )
+
+function queueMatrixTotal(entry: Chokepoint): number {
+  return (Object.keys(entry.queueMatrix) as VesselTypeId[]).reduce(
+    (sum, type) => sum + entry.queueMatrix[type].reduce((row, value) => row + value, 0),
+    0,
+  )
+}
 
 export const modeMeta = [
   {
