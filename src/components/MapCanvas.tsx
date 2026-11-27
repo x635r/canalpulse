@@ -29,6 +29,18 @@ import { chartStyle } from '../lib/mapStyle'
 
 setWorkerUrl(workerUrl)
 
+/**
+ * Whether to publish the map instance on `window` for automated verification.
+ *
+ * Read once at module load: MapCanvas is lazy-loaded, so by the time the map is
+ * constructed `useUrlState` has already normalised the query string and a late
+ * read could miss the flag. `?debug=1` is opt-in so a normal visit exposes no
+ * global handle.
+ */
+const EXPOSE_MAP =
+  import.meta.env.DEV ||
+  (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug'))
+
 export interface MapCanvasHandle {
   zoomIn: () => void
   zoomOut: () => void
@@ -635,7 +647,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     }
 
     mapRef.current = map
-    if (import.meta.env.DEV) {
+    // Published for automated verification and field debugging; see EXPOSE_MAP.
+    if (EXPOSE_MAP) {
       ;(window as typeof window & { __canalMap?: MapLibreMap }).__canalMap = map
     }
     onMapReadyRef.current?.(map)

@@ -91,15 +91,25 @@ function App() {
       : (liveAis.vessels.find((vessel) => vessel.mmsi === selectedLiveMmsi) ?? null)
 
   // The header's feed counter used to be a hard-coded "05 / 05". Derive it from
-  // the sources whose state is actually observable in this component.
-  const feedsLive = [
-    weather.status === 'live' || weather.status === 'cached',
-    portWatch.status === 'live',
-    oceanObservations.status === 'live' || oceanObservations.status === 'partial',
-    tide?.status === 'available',
-    // AIS is opt-in, so it only counts against the total once enabled.
-    !liveAisOn || liveAis.status === 'live',
-  ].filter(Boolean).length
+  // the sources whose state is actually observable. A feed with no source at
+  // all is excluded from both numerator and denominator instead of counting as
+  // a failure: most waterways have no free tidal station, so counting them as
+  // degraded made the header permanently red on 7 of 8 gates.
+  const tideHasSource = tide !== null && tide.station !== '—'
+  const feedStates: { applicable: boolean; live: boolean }[] = [
+    { applicable: true, live: weather.status === 'live' || weather.status === 'cached' },
+    { applicable: true, live: portWatch.status === 'live' },
+    {
+      applicable: true,
+      live: oceanObservations.status === 'live' || oceanObservations.status === 'partial',
+    },
+    { applicable: tideHasSource, live: tide?.status === 'available' },
+    // AIS is opt-in, so it is not part of the denominator until enabled.
+    { applicable: liveAisOn, live: liveAis.status === 'live' },
+  ]
+  const applicable = feedStates.filter((entry) => entry.applicable)
+  const feedsLive = applicable.filter((entry) => entry.live).length
+  const feedsTotal = applicable.length
 
   const toggleOceanLayer = (id: OceanLayerId) => {
     setOceanLayers((current) =>
@@ -191,7 +201,7 @@ function App() {
         weather={weather}
         pressure={networkPressure}
         feedsLive={feedsLive}
-        feedsTotal={5}
+        feedsTotal={feedsTotal}
         onOpenSources={() => setSourcesOpen(true)}
       />
 

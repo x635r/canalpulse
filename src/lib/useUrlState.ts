@@ -23,7 +23,11 @@ function readUrl(): UrlState {
 }
 
 function writeUrl(state: UrlState) {
-  const params = new URLSearchParams()
+  // Start from the existing query so parameters this hook does not manage
+  // survive. Rebuilding from scratch silently deleted `?debug=1` (and would
+  // drop any campaign or analytics tag) the moment the URL was first synced.
+  const params = new URLSearchParams(window.location.search)
+  for (const key of ['gate', 'mode', 'layers']) params.delete(key)
   if (state.gate) params.set('gate', state.gate)
   if (state.mode) params.set('mode', state.mode)
   if (state.layers.length > 0) params.set('layers', state.layers.join(','))

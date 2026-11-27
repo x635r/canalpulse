@@ -139,20 +139,25 @@ async function main() {
   // ---------------------------------------------------------------- P0-2
   // A prototype-chain key in ?gate= used to white-screen the app.
   {
-    const { info, session } = await newPage(`${BASE}/?gate=toString`)
-    await sleep(3000)
-    const painted = await session.evaluate(`(() => {
-      const root = document.getElementById('root')
-      return {
-        textLen: (root?.innerText ?? '').trim().length,
-        faultScreen: Boolean(document.querySelector('.root-fault')),
-        chartHost: Boolean(document.querySelector('.maplibre-host')),
-        headerBrand: (document.querySelector('.brand-word')?.textContent ?? '').trim(),
-      }
-    })()`)
+    const { info, session } = await newPage(`${BASE}/?gate=toString&debug=1`)
+    // Wait for the lazily-loaded map chunk rather than guessing a fixed delay.
+    let painted = null
+    for (let i = 0; i < 60; i += 1) {
+      painted = await session.evaluate(`(() => {
+        const root = document.getElementById('root')
+        return {
+          textLen: (root?.innerText ?? '').trim().length,
+          faultScreen: Boolean(document.querySelector('.root-fault')),
+          chartHost: Boolean(document.querySelector('.maplibre-host')),
+          headerBrand: (document.querySelector('.brand-word')?.textContent ?? '').trim(),
+        }
+      })()`)
+      if (painted.chartHost) break
+      await sleep(250)
+    }
     record(
       'P0-2 ?gate=toString renders instead of white-screening',
-      painted.textLen > 100 && painted.chartHost,
+      painted.textLen > 100 && painted.chartHost && !painted.faultScreen,
       JSON.stringify(painted),
     )
     await fetch(`http://127.0.0.1:${PORT}/json/close/${info.id}`)
@@ -160,7 +165,7 @@ async function main() {
   }
 
   // ------------------------------------------------------- main chart page
-  const { info, session } = await newPage(`${BASE}/`)
+  const { info, session } = await newPage(`${BASE}/?debug=1`)
   // Wait for MapLibre to finish loading its style and first tiles.
   let ready = false
   for (let i = 0; i < 80; i += 1) {
