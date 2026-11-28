@@ -1,128 +1,149 @@
 /**
- * Diagnose which feed is failing on the deployed build.
+ * Diagnose which upstream feed is failing.
  *
- * `FEEDS 04 / 05` only says that one of five did not report live; it does not
- * say which. This evaluates the actual panels and network log.
+ * The header shows `FEEDS 03 / 04`, which says how many sources answered but
+ * not which one did not. This scripts the browser, records every network call,
+ * and dumps the panels that would show a degraded state — so "one feed is down"
+ * can be attributed to a specific upstream instead of guessed at.
  *
- * Usage: node diagnose-feeds.mjs <base-url>
+ * Usage:
+ *   node scripts/diagnose-feeds.mjs                          # local dev
+ *   node scripts/diagnose-feeds.mjs https://canalpulse.pages.dev
+ *   node scripts/diagnose-feeds.mjs <url> --no-spawn
+ *
+ * Env:
+ *   CHROME_PATH  override browser discovery
  */
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { findBrowser, headlessArgs, sleep, waitForCdp } from './lib/browser.mjs'
 
-const BASE = process.argv[2] ?? 'http://localhost:5477'
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-const PORT = 9334
+const argv = process.argv.slice(2)
+const BASE = argv.find((a) => a.startsWith('http')) ?? 'http://localhost:5477'
+const CDP_PORT = 9334
 const profile = mkdtempSync(join(tmpdir(), 'cp-diag-'))
+const children = []
 
-const edge = spawn(
-  EDGE,
-  [
-    `--remote-debugging-port=${PORT}`,
-    `--user-data-dir=${profile}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--window-size=1600,1000',
-    'about:blank',
-  ],
-  { stdio: 'ignore' },
-)
+const UPSTREAM = /arcgis|digitraffic|open-meteo|ndbc|usgs|tidesandcurrents|gibs|emodnet|gebco|openseamap/i
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function main() {
+  children.push(spawn(findBrowser(), headlessArgs(CDP_PORT, profile), { stdio: 'ignore' }))
+  await waitForCdp(CDP_PORT)
 
-async function waitForCdp() {
-  for (let i = 0; i < 60; i += 1) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/json/version`)
-      if (res.ok) return await res.json()
-    } catch {
-      /* retry */
-    }
-    await sleep(250)
-  }
-  throw new Error('CDP did not come up')
-}
-
-const main = async () => {
-  await waitForCdp()
-  const t = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(`${BASE}/?debug=1`)}`, {
-    method: 'PUT',
-  })
-  const info = await t.json()
+  const target = await fetch(
+    `http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(`${BASE}/?debug=1`)}`,
+    { method: 'PUT' },
+  )
+  const info = await target.json()
   const ws = new WebSocket(info.webSocketDebuggerUrl)
-  await new Promise((r) => ws.addEventListener('open', r, { once: true }))
+  await new Promise((resolve) => ws.addEventListener('open', resolve, { once: true }))
 
   let id = 0
   const pending = new Map()
   const net = []
+
   ws.addEventListener('message', (ev) => {
-    const m = JSON.parse(ev.data)
-    if (m.id !== undefined) {
-      const p = pending.get(m.id)
-      if (p) {
-        pending.delete(m.id)
-        p(m.result)
+    const msg = JSON.parse(ev.data)
+    if (msg.id !== undefined) {
+      const resolve = pending.get(msg.id)
+      if (resolve) {
+        pending.delete(msg.id)
+        resolve(msg.result)
       }
-    } else if (m.method === 'Network.responseReceived') {
-      net.push({ url: m.params.response.url, status: m.params.response.status })
-    } else if (m.method === 'Network.loadingFailed') {
-      net.push({ url: '(failed)', status: 0, err: m.params.errorText })
-    } else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
-      net.push({ url: '(console)', status: 0, err: m.params.entry.text })
+      return
+    }
+    switch (msg.method) {
+      case 'Network.responseReceived':
+        net.push({ url: msg.params.response.url, status: msg.params.response.status })
+        break
+      case 'Network.loadingFailed':
+        net.push({ url: '(request failed)', status: 0, err: msg.params.errorText })
+        break
+      case 'Log.entryAdded':
+        if (msg.params.entry.level === 'error') {
+          net.push({ url: '(console)', status: 0, err: msg.params.entry.text })
+        }
+        break
+      default:
+        break
     }
   })
+
   const send = (method, params = {}) =>
     new Promise((resolve) => {
-      const myId = ++id
-      pending.set(myId, resolve)
-      ws.send(JSON.stringify({ id: myId, method, params }))
+      const messageId = ++id
+      pending.set(messageId, resolve)
+      ws.send(JSON.stringify({ id: messageId, method, params }))
     })
 
   await send('Network.enable')
   await send('Log.enable')
   await send('Runtime.enable')
 
-  await sleep(14000)
+  // Long enough for every poller to fire at least once (AIS is 60 s but opt-in).
+  await sleep(15000)
 
-  const evalIn = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
-    return r?.result?.value
+  const evaluate = async (expression) => {
+    const res = await send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    })
+    return res?.result?.value
   }
 
-  const ui = await evalIn(`(() => {
-    const head = document.querySelector('.topbar-readout--feed')?.innerText?.replace(/\\s+/g,' ') ?? ''
-    const panel = document.querySelector('.queue-panel')?.innerText?.replace(/\\s+/g,' ').slice(0,240) ?? ''
-    const banner = document.querySelector('.fallback-banner')?.innerText?.replace(/\\s+/g,' ') ?? null
-    return { head, panel, banner }
+  const ui = await evaluate(`(() => {
+    const text = (sel) => document.querySelector(sel)?.innerText?.replace(/\\s+/g, ' ').trim() ?? null
+    return {
+      header: text('.topbar-readout--feed'),
+      banner: text('.fallback-banner'),
+      queuePanel: text('.queue-panel')?.slice(0, 220) ?? null,
+      tidePanel: text('.tide-panel')?.slice(0, 160) ?? null,
+      railFooter: text('.rail-footer'),
+    }
   })()`)
 
-  const endpoints = net.filter((n) => /arcgis|digitraffic|open-meteo|ndbc|usgs|co-ops/i.test(n.url))
-  const failures = net.filter((n) => n.status === 0 || n.status >= 400)
+  const upstream = net.filter((entry) => UPSTREAM.test(entry.url))
+  const failures = net.filter((entry) => entry.status === 0 || entry.status >= 400)
 
-  console.log('=== UI ===')
-  console.log('header :', ui.head)
-  console.log('banner :', ui.banner)
-  console.log('panel  :', ui.panel)
+  console.log('=== UI state ===')
+  console.log('feeds   :', ui.header)
+  console.log('banner  :', ui.banner)
+  console.log('queue   :', ui.queuePanel)
+  console.log('tide    :', ui.tidePanel)
+  console.log('footer  :', ui.railFooter)
   console.log('\n=== upstream calls ===')
-  for (const e of endpoints) console.log(' ', e.status, e.url.slice(0, 130))
+  if (upstream.length === 0) console.log('  none observed')
+  for (const entry of upstream) console.log(' ', String(entry.status).padStart(3), entry.url.slice(0, 132))
   console.log('\n=== failures ===')
-  for (const e of failures) console.log(' ', e.status, (e.err ?? '').slice(0, 90), '|', e.url.slice(0, 110))
   if (failures.length === 0) console.log('  none')
+  for (const entry of failures) {
+    console.log(' ', String(entry.status).padStart(3), (entry.err ?? '').slice(0, 88), '|', entry.url.slice(0, 110))
+  }
 
   ws.close()
-  await fetch(`http://127.0.0.1:${PORT}/json/close/${info.id}`)
+  await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${info.id}`)
 }
 
 main()
-  .catch((e) => console.error('DIAG ERROR', e))
+  .catch((err) => {
+    console.error('DIAG ERROR', err.message ?? err)
+    process.exitCode = 1
+  })
   .finally(async () => {
     await sleep(150)
-    edge.kill()
+    for (const child of children) {
+      try {
+        child.kill()
+      } catch {
+        /* already exited */
+      }
+    }
     try {
       rmSync(profile, { recursive: true, force: true })
     } catch {
-      /* locked */
+      /* windows file locks */
     }
   })

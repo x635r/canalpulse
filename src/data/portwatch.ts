@@ -106,27 +106,24 @@ export async function fetchPortWatchTransits(signal?: AbortSignal): Promise<Tran
 /**
  * Derive the dashboard's display metrics from real transit counts.
  *
- * PortWatch publishes annual totals, so the daily average is total / 365. The
- * queue estimate uses a transit-rate model: vessels in the waterway at any
- * moment ≈ daily transits × transit time in days. This is an approximation and
- * is labelled as derived in the UI — it is not an observed anchorage count.
+ * PortWatch publishes annual totals, so the daily average is total / 365 and
+ * vessels inside the waterway at any moment is `dailyTransits × transitDays`.
+ * That second figure is an approximation — it assumes every vessel spends the
+ * published transit time in the waterway — so the UI labels it `EST`.
+ *
+ * This deliberately does NOT estimate an anchorage queue. An earlier version
+ * multiplied the in-waterway figure by 0.9 and presented it as a queue count,
+ * which had no basis in anything PortWatch publishes: the dataset has no wait,
+ * delay, queue or dwell field at all (verified against the FeatureServer
+ * schema). Queue and dwell now come only from the wait matrix, via
+ * `queueStats()`, and are labelled as scenario data.
  */
 export function deriveSummaryMetrics(transits: ChokepointTransits, transitHours: number) {
   const dailyTransits = transits.total / 365
   const inWaterway = dailyTransits * (transitHours / 24)
-  // Anchorage queue ≈ vessels waiting for a slot; modelled as a fraction of
-  // those in transit, higher for narrow one-way waterways.
-  const queue = Math.round(inWaterway * 0.9)
-  const containerShare =
-    transits.total > 0 ? Math.round((transits.container / transits.total) * 100) : 0
-  const tankerShare =
-    transits.total > 0 ? Math.round((transits.tanker / transits.total) * 100) : 0
 
   return {
     dailyTransits: Number(dailyTransits.toFixed(1)),
     inWaterway: Math.round(inWaterway),
-    queue,
-    containerShare,
-    tankerShare,
   }
 }

@@ -12,7 +12,10 @@
     "deploy": "wrangler pages deploy dist --project-name=canalpulse",
     "deploy:preview": "wrangler pages deploy dist --project-name=canalpulse --branch=preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify": "node scripts/verify-chart.mjs",
+    "verify:prod": "node scripts/verify-chart.mjs https://canalpulse.pages.dev",
+    "diagnose": "node scripts/diagnose-feeds.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.66.0",

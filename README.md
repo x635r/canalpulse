@@ -1,192 +1,195 @@
-# CanalPulse · 全球咽喉海峡与航运走廊全景
+# CanalPulse · 全球咽喉海峡与航运走廊态势台
 
-CanalPulse 是一个面向全球关键海运咽喉的态势仪表盘原型：把 **运河/海峡、锚地压港、吃水富裕水深（UKC）与历史封锁推演** 放进同一张可交互的海图操作台。
+把 **运河/海峡、锚地压港、吃水富裕水深（UKC）、TSS 分道通航带、航线 ETA 与历史封锁推演**
+放进同一张可交互海图。
 
-支持八个节点：
+> **不可用于航行。** 本项目是态势与推演 UI，不提供航海计划、潮汐表或引航建议。
+> 界面同时包含真实公开数据与演示情境数据，两者按来源分级标注。
+> 每个数字的来源见 **[docs/DATA-PROVENANCE.md](docs/DATA-PROVENANCE.md)** ——审计从这里开始。
 
-| 节点 | 类型 | 本次界面的核心读数 |
+## 先读这两份文档
+
+| 文档 | 作用 |
+| --- | --- |
+| [docs/DATA-PROVENANCE.md](docs/DATA-PROVENANCE.md) | **逐字段**来源分级（A 实测 / B 固化 / C 推导 / D 演示），含三个历史误判陷阱 |
+| [docs/AUDIT-GUIDE.md](docs/AUDIT-GUIDE.md) | 30 分钟上手、代码结构、值得重点审的地方、如何自行复现结论 |
+
+## 快速开始
+
+```bash
+node -v          # 需要 >= 22.13（用到全局 WebSocket 驱动 CDP）
+npm ci           # 离线环境跳过：node_modules 已就绪，不要删也不要重装
+npm run dev      # http://localhost:5173
+```
+
+```bash
+npm test         # 99 个单元测试，约 2 秒
+npm run build    # tsc -b && vite build
+npm run verify   # 自动启服务 + 无头浏览器，10 项端到端实测
+```
+
+`npm run verify` 会自己启动 vite、拉起无头浏览器、逐项断言，结束后自动清理。
+需要 Chromium 系浏览器；找不到时用 `CHROME_PATH` 指定。
+
+线上生产构建的同一套检查：
+
+```bash
+npm run verify:prod      # 对 https://canalpulse.pages.dev 跑
+npm run diagnose         # 定位到具体哪个上游挂了
+```
+
+## 八个节点
+
+| 节点 | 类型 | 控制深度 | 授权吃水 |
+| --- | --- | --- | --- |
+| 苏伊士运河 | 海平面运河 / 编队通行 | 24.0 m | 20.10 m |
+| 巴拿马运河 | 船闸运河 / Neopanamax | 18.3 m | 15.24 m |
+| 马六甲海峡 | 双向 TSS / 深水航道 | 25.0 m | 23.80 m ⚠ |
+| 博斯普鲁斯海峡 | 单向窄水道 / 引航编队 | 32.0 m | 17.50 m |
+| 霍尔木兹海峡 | TSS 咽喉 / 双向航道 | 27.0 m | 24.00 m |
+| 直布罗陀海峡 | TSS 航道 / Camarinal 海槛 | 30.0 m | 25.00 m |
+| 曼德海峡 | 狭窄咽喉 / 护航编队 | 26.0 m | 22.00 m |
+| 多佛海峡 | TSS 航道 / 高密度 | 21.0 m | 18.00 m |
+
+> ⚠ 马六甲的刊载授权吃水 23.80 m **超出**本图深度模型允许的 22.65 m
+> （25.0 + 1.15 − 3.5）。应用不再把刊载值判成 NO-GO，而是把滑块限幅到物理上限
+> 并在面板上显式提示该冲突。见 `src/lib/nautical.ts` `depthEnvelope()`。
+
+通行量、日均与船型构成来自 IMF PortWatch 实时接口（苏伊士实测 19,787 次/年 = 54.2 次/日）。
+锚地队列数、等待时长由等待矩阵推导，**不是实测锚泊数**。
+
+## 数据可信度原则
+
+项目现在的硬规则：**每个数字要么可追溯到公开来源，要么在界面上显式标注为演示情境。**
+
+| 级别 | 含义 | 界面标记 |
 | --- | --- | --- |
-| 苏伊士运河 | 海平面运河 / 编队通行 | 队列 47 · 平均等待 19.4h · 控制深度 24.0m |
-| 巴拿马运河 | 船闸运河 / Neopanamax | 队列 37 · 平均等待 27.8h · 控制深度 18.3m |
-| 马六甲海峡 | 双向 TSS / 深水航道 | 队列 63 · 平均等待 6.9h · 控制深度 25.0m |
-| 博斯普鲁斯海峡 | 单向窄水道 / 引航编队 | 队列 18 · 平均等待 11.6h · 控制深度 32.0m |
-| 霍尔木兹海峡 | TSS 咽喉 / 双向航道 | 队列 54 · 平均等待 16.2h · 控制深度 27.0m |
-| 直布罗陀海峡 | TSS 航道 / Camarinal 海槛 | 队列 38 · 平均等待 5.4h · 控制深度 30.0m |
-| 曼德海峡 | 狭窄咽喉 / 护航编队 | 队列 41 · 平均等待 13.8h · 控制深度 26.0m |
-| 多佛海峡 | TSS 航道 / 高密度 | 队列 27 · 平均等待 4.1h · 控制深度 21.0m |
+| A · 实测 | 每次打开页面实时拉取 | 绿点 / `PORTWATCH` / `AIS LIVE` |
+| B · 固化 | 从公开源一次性提取后写入代码 | 文档标注出处 |
+| C · 推导 | 用 A/B 级数据按公开工程方法计算 | `EST` |
+| D · 演示 | 手写常量或确定性伪随机 | `SCENARIO` / `DEMO FLEET` / `STANDING NOTES` / `NOTES` |
 
-> 当前 AIS 船位为确定性情景回放，锚地与队列细节为可交互沙盒数据；水深 WMS、气象与底图是公开实时服务。所有功能均不用于真实航行。
+上一轮审查修复的具体缺陷（全部有回归测试或 e2e 断言）：
 
-## 运行
-
-```bash
-npm install
-npm run dev
-npm run build
-npm run preview
-```
-
-技术栈：React 19 + TypeScript 7 + Vite 8 + MapLibre GL JS 6。生产构建会自动把 MapLibre worker 拆成独立资源；这里通过 `?worker&url` + `setWorkerUrl()` 解决 bundler 下的 MapLibre 6 worker 路径问题。
-
-### 测试
-
-```bash
-npm test          # vitest run，19 个用例
-npm run test:watch
-```
-
-覆盖 NDBC 定宽报文解析、haversine/航段插值、方位角与边界钳制。
-
-### 部署（Cloudflare Pages）
-
-线上地址：<https://canalpulse.pages.dev>
-
-```bash
-npm run build      # tsc -b && vite build
-npm run deploy     # wrangler pages deploy dist --project-name=canalpulse
-```
-
-配置见 `wrangler.jsonc`（`pages_build_output_dir: dist`）。`public/_headers` 为哈希资源设置一年不可变缓存，HTML 外壳保持不缓存，避免发版后卡在旧版本。
-
-若需预览环境：
-
-```bash
-npm run deploy:preview   # 部署到 preview 分支
-```
+- **GIBS 四个海洋图层从未渲染过** —— `URLSearchParams` 把 `{bbox-epsg-3857}` 编码成
+  `%7B…%7D`，GIBS 回 200 + ServiceExceptionReport。当时只查状态码所以误报通过。
+- **比例尺差 2 倍** —— `156543.03392` 是 256px 瓦片常量，MapLibre 用 512px。
+- **反向航线 18,348 NM** —— 贸易航道 via 点单向存储导致折返，现双向均 7,862 NM。
+- **排队模型退化成常量** —— 编造的 `capacityPerDay` 使所有节点 ρ 钉在 0.97 上限。
+- **队列三处不一致** —— 手写副本漂移，现统一由 `queueStats()` 从矩阵推导。
+- **`?gate=toString` 白屏** —— `in` 命中原型链，现用 `Object.hasOwn` + 根 ErrorBoundary。
+- **AIS 53% 船型误分类** —— 客船/拖轮/引航船被涂成集装箱船，现返回 `other`。
 
 ## 核心交互
 
-- **四节点切换**：苏伊士、巴拿马、马六甲、博斯普鲁斯，地图会自动拟合真实水道、航路与锚地包络。
-- **海图为主体**：地图占据整个中栏（下方编队沙盒默认收起，按 `CONVOY SANDBOX` 展开），苏伊士运河中心线直接取自 OSM 水道几何（way 5038117 / 925360882），放大后航线与真实河岸重合。
-- **FLOW 通航态势**：船型着色、经过路点、实时矢量海图、锚地包络、编队方向箭头与 AIS 回放船位。叠加 OpenSeaMap 航海符号（浮标、灯标、分隔带），z10 以上可见。
-- **BATHY 水深等深线**：按节点叠加对应水深 WMS，并联动右侧吃水剖面与 UKC 安全判定。苏伊士与博斯普鲁斯使用 EMODnet（欧洲海域覆盖更细），巴拿马与马六甲使用 GEBCO 全球网格；GEBCO 图层做了去饱和处理以适配深色海图。图例刻度取自各节点的实际等深线序列。
-- **QUEUE 锚地压港**：按等待时长对锚地船位做热力聚集，右侧矩阵按船型 × 等待区间拆分。
-- **RECON 封锁推演**：长赐号 2021 年搁浅时间轴回放，重放封航 → 清淤 → 脱浅 → 复航 → 清队全过程；地图上的滞留船舶圈层与底部积压曲线同步。
-- **CONVOY SANDBOX**：南北/东西双向编队，速度倍率、暂停、重置、注入船舶；苏伊士/马六甲显示海平面通过结点，巴拿马显示船闸，博斯普鲁斯显示单向编队。
-- **VESSEL DETAIL**：点选任一船舶，地图左上出现该船详情卡（船型、IMO/MMSI、实时经纬度、SOG、航向、吃水、LOA/梁宽、DWT、起讫港、所属锚地），可用 `‹ ›` 轮换船舶，卡片可折叠以免遮挡航道。
-- **CHART PROBE**：选择任一锚泊船，拖动吃水滑杆，实时计算 `UKC = 控制水深 + 潮位 − 吃水 − 下蹲量`，输出 SAFE / CAUTION / NO-GO。
-- **动态比例尺**：右下角比例尺按当前纬度和缩放实时换算，以海里/米为单位（如 `1.0 NM`），并显示当前中心经纬度与 Z 级别。
-- **WORLD 全球海图**：按 `5` 切换到全球总览，八个咽喉节点一次性显示在地图上（含中文名与当前队列数），点击任一节点标记即下钻到该节点的作业视图。
-- **LIVE AIS 实时船舶**：右上角 `LIVE AIS` 开关接入 Digitraffic 开放 AIS，实时拉取波罗的海约 950 艘真实船舶（含船名、船型、吃水、目的港），按船型着色渲染，每 60 秒自动刷新。
-- **SOURCE MATRIX**：可追溯至数据源，并列出本原型的数据模型边界。
+- **海图为主体**：地图铺满中栏。苏伊士与巴拿马的中心线取自 OSM 实测水道几何
+  （way 5038117 / 925360882），放大后与真实河岸重合。
+- **FLOW 通航态势**：船型着色、路点、矢量底图、锚地包络、流向箭头、AIS 实时船位。
+  叠加 OpenSeaMap 航海符号（浮标/灯标/分隔带），z10 以上可见。
+- **BATHY 水深**：EMODnet（欧洲海域）/ GEBCO（全球）水深色带，联动右侧 UKC 剖面。
+- **QUEUE 锚地压港**：按等待时长热力聚集，矩阵按船型 × 等待区间拆分。
+- **RECON 封锁推演**：长赐号 2021 搁浅时间轴回放，滞留圈层与积压曲线同步。
+- **TSS 分道通航带**：按 IMO Ships' Routeing 的车道宽度与分隔带宽度生成双向车道多边形。
+- **航线规划 + ETA**：11 个港口两两组合，经 6 条贸易航道，输出距离/航时/候泊/ETA。
+- **LIVE AIS**：接入 Digitraffic（波罗的海，约 876 艘真实船舶），60 秒刷新，船点可点击。
+- **轨迹回放**：Digitraffic 不提供历史，因此回放基于本会话实际观测到的位置累积。
+- **CHART PROBE**：拖动吃水与航速滑杆，实时算 `UKC = 水深 + 潮位 − 吃水 − squat`。
+- **WORLD 全球海图**：按 `5` 切换到总览，点击节点下钻。
 
-### 快捷键
-
-- `1` / `2` / `3` / `4`：切换 FLOW / BATHY / QUEUE / RECON 四个视图；在输入控件中获得焦点时自动忽略。
-- 地图交互：拖动/缩放/重定位；右侧 `VOYAGE` 箭头可轮换待选船舶。
-- 浏览器宽度低于 1120px 时自动切换为移动布局，保留全部关键视图。
+快捷键：`1`/`2`/`3`/`4`/`5` 切换五个视图，焦点在输入控件时忽略。
 
 ## 数据源
 
-| 来源 | 用途 | 状态 |
-| --- | --- | --- |
-| [EMODnet Bathymetry WMS](https://emodnet.ec.europa.eu/en/bathymetry) | 欧洲海域水深色带（苏伊士、博斯普鲁斯） | 实时 WMS |
-| [GEBCO 2026 Grid / WMS](https://www.gebco.net/data-products/gebco-web-services) | 全球海深基准（巴拿马、马六甲） | 实时 WMS |
-| [Open-Meteo Marine](https://open-meteo.com/en/docs/marine-weather-api) | 浪高、浪向、周期、海流 | 实时 API |
-| [Open-Meteo Forecast](https://open-meteo.com/en/docs) | 风向、风速、能见度、气温 | 实时 API |
-| [OpenFreeMap](https://openfreemap.org/) / OpenStreetMap | 自定义海图矢量底图 | 实时矢量瓦片 |
-| [OpenSeaMap](https://www.openseamap.org/) | 浮标、灯标、TSS 分隔带等航海符号 | 实时瓦片 (z10+) |
-| [OSM Way 5038117](https://www.openstreetmap.org/way/5038117) | 苏伊士运河航道中心线几何 | 已固化到数据文件 |
-| [OSM Way 179053882](https://www.openstreetmap.org/way/179053882) | 巴拿马运河航道中心线几何 | 已固化到数据文件 |
-| [Digitraffic AIS](https://www.digitraffic.fi/en/meriliikenne/) | 波罗的海实时船舶位置与静态数据 | 实时 API（无需密钥） |
-| [AISHub](https://www.aishub.net/api) | 船位 AIS 原始报文 | 需凭证，服务端代理 |
-| [MarineTraffic API](https://servicedocs.marinetraffic.com/) | 船位 / 港口事件 | 需凭证，服务端代理 |
-| [VesselFinder API](https://api.vesselfinder.com/docs/) | 船位 / 静态资料 | 需凭证，服务端代理 |
-| [IMF PortWatch](https://portwatch.imf.org/) | 咽喉年度通行量与船型构成（**已接入**，主流量的真实来源） | 实时 API |
-| [Suez Canal Authority](https://www.suezcanal.gov.eg/English/Pages/default.aspx) | 编队、吃水限制、官方通告 | 参考数据 |
-| [Panama Canal Authority](https://www.pancanal.com/) | 船闸计划、加通湖水位 | 参考数据 |
+### 无凭证可用（全部实测）
 
-### 为什么默认是 AIS Replay
+| 来源 | 用途 |
+| --- | --- |
+| [IMF PortWatch](https://portwatch.imf.org/) | 年通行量、日均、船型构成 |
+| [NASA GIBS](https://www.earthdata.nasa.gov/eosdis/science-system-description/eosdis-components/gibs) | SST / 海温异常 / 叶绿素 / 气溶胶 |
+| [Open-Meteo](https://open-meteo.com/)（含 Marine） | 风、气温、能见度、浪高、浪向、周期 |
+| [NOAA NDBC](https://www.ndbc.noaa.gov/) | 浮标观测（经 Pages Function 代理，上游无 CORS） |
+| [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) | 潮汐（仅 Balboa 有站） |
+| [USGS FDSN](https://earthquake.usgs.gov/fdsnws/event/1/) | M4.5+ 地震 |
+| [Digitraffic AIS](https://www.digitraffic.fi/en/maritime/) | 波罗的海实时船位与静态资料 |
+| [OpenFreeMap](https://openfreemap.org/) / OSM | 矢量底图 |
+| [OpenSeaMap](https://www.openseamap.org/) | 航海符号 |
+| [EMODnet](https://emodnet.ec.europa.eu/en/bathymetry) / [GEBCO](https://www.gebco.net/) | 水深 |
 
-AISHub、MarineTraffic、VesselFinder 都需要注册凭证，且生产环境不应把凭证放进浏览器。这个原型用确定性种子生成四组可交互的 AIS 船位、等待分布与船队编成，保证**无凭证也能完整演示所有交互**。地图上可见的等待热区、队列和编队位置在这些固定锚地/航路包络内生成，并非真实 AIS 跟踪。
+### 需要付费或凭证（已实测不可直接用）
 
-## 接入实时 AIS
+| 来源 | 实测结果 |
+| --- | --- |
+| AISHub 免费档 | HTTP 200 但**内容为空** |
+| aisstream.io | 需 WebSocket key |
+| MarineTraffic / GFW / BarentsWatch | 401 |
 
-`src/data/aisAdapter.ts` 已提供标准化入口。建议让一个服务端/边缘函数保存凭证，并对浏览器暴露统一接口：
+**这是硬约束**：全球实时船位无法用免费源实现。当前实时覆盖仅波罗的海，占全球船队 <1%。
+`src/data/aisAdapter.ts` 已定义好商业代理的规范接口，拿到凭证即可接入；
+见 [docs/AUDIT-GUIDE.md](docs/AUDIT-GUIDE.md) 第 5 节。
 
-```text
-GET {VITE_AIS_PROXY_URL}/chokepoints/:id/vessels
-Accept: application/json
+## 部署
+
+```bash
+npm run build
+npm run deploy     # wrangler pages deploy dist --project-name=canalpulse
 ```
 
-返回：
+- `wrangler.jsonc` → `pages_build_output_dir: dist`
+- `public/_routes.json` → 只让 `/api/*` 进 Functions，静态资源不经过函数
+- `public/_headers` → 哈希资源一年 immutable，HTML 外壳不缓存
+- `functions/api/ndbc.ts` → 唯一的 Pages Function，35 行 NDBC 代理
 
-```json
-{
-  "fetchedAt": "2026-10-31T17:00:00Z",
-  "vessels": [
-    {
-      "mmsi": 636092123,
-      "imo": 9811000,
-      "name": "EXAMPLE STAR",
-      "latitude": 30.45,
-      "longitude": 32.32,
-      "sog": 8.2,
-      "cog": 162,
-      "heading": 161,
-      "draught": 14.5,
-      "length": 366,
-      "beam": 51,
-      "shipType": 71,
-      "destination": "SINGAPORE",
-      "navigationStatus": 0,
-      "lastSeen": "2026-10-31T16:58:31Z"
-    }
-  ]
-}
-```
-
-代理层应完成：
-
-1. 凭证注入与限流（不要把 API key 下发到前端）。
-2. 将 AISHub XML 或 VesselFinder JSON 映射到上面的规范结构。
-3. 按咽喉 AOI 过滤、剔除异常坐标、补全船型。
-4. 为船位增加与锚地 geofence 的匹配结果，再送入 UI。
-
-在 `App.tsx` 中可将确定性的 `generateFleet(chokepoint)` 替换为 `fetchAisSnapshot()` + `normalizeAisFleet()` 返回的船队；队列热力、右侧统计与历史回放保持独立即可。接入实时数据后，请同步更新左侧和右侧的聚合统计，而不是只替换地图点位。
-
-## 数据模型说明
-
-- **等待矩阵**：船型 × 等待区间（0–6h、6–12h、12–24h、24h+）的船数矩阵，用于右侧热力表。
-- **UKC**：`控制水深 + 潮位 − 静态吃水 − 下蹲量`。苏伊士采用 24.0m 控制水深与 20.1m 授权吃水；巴拿马采用 18.3m / 15.24m（Neopanamax）的口径；数值用于演示安全判定，不构成航行建议。
-- **历史封锁**：长赐号 2021-03-23 07:40 埃及时间在 km 151 搁浅，2021-03-29 脱浅，6 天 7 小时后恢复。回放时间轴按 23 MAR–04 APR 的 13 个积压日序列插值，队列数峰值 369。
-- **沙盒船舶**：可视化船是确定性生成的演示船队；船名、呼号、IMO 只用于界面展示，勿与真实航行或商业决策关联。
-
-历史事实参考：[Reuters 时间线](https://www.reuters.com/graphics/EGYPT-SUEZCANAL/SHIP/jznvngokdpl)、[Suez Canal Authority 脱浅通告](https://www.suezcanal.gov.eg/English/MediaCenter/News/Pages/nav_29-03-2021.aspx)。
+MapLibre 6 的 worker 用 `?worker&url` + `setWorkerUrl()` 解决 bundler 路径问题。
 
 ## 项目结构
 
-```text
+```
 src/
-  data/
-    chokepoints.ts   四个咽喉的水道、锚地、队列、深度与气象坐标
-    fleet.ts         船型、命名池与确定性船队生成器
-    blockade.ts      长赐号事件时间轴与积压序列
-    aisAdapter.ts    可接入实时 AIS 代理的 schema + 归一化
-  lib/
-    mapStyle.ts      CanalPulse 专用深色航海图样式
-    geo.ts           航线插值、方位、圆域与格式工具
-    blockade.ts      封锁回放的时间与阶段映射
-    useWeather.ts    Open-Meteo 实时气象
-  components/
-    ChartStage.tsx   海图容器、模式切换与 HUD
-    MapCanvas.tsx    MapLibre、WMS、AIS 标绘和封锁图层
-    ConvoyDock.tsx   编队过闸沙盒
-    BlockadeReplay.tsx 历史封锁回放
-    RightRail.tsx    压港矩阵、吃水剖面、封锁档案
-    SourcesDrawer.tsx 数据来源与方法说明
-  styles/            分层的视觉系统：base / stage / map / panels / responsive
+  data/            静态数据与上游适配器（不含 React）
+    chokepoints.ts   8 个咽喉的全部数据（注意其中的 D 级字段）
+    portwatch.ts     PortWatch 适配器 + 派生指标
+    liveAis.ts       Digitraffic 适配器 + 船型分类
+    tides.ts         NOAA CO-OPS（仅 Balboa）
+    oceanLayers.ts   6 个海洋图层定义
+    oceanObservations.ts  NDBC 定宽报文 + USGS
+    fleet.ts         确定性沙盒船队（D 级）
+    blockade.ts      长赐号事件（B 级）
+    aisAdapter.ts    商业 AIS 代理规范接口（未启用）
+  lib/             纯函数领域逻辑（测试集中在这里）
+    nautical.ts      UKC：Barrass squat、PIANC 最小富余、depthEnvelope
+    voyage.ts        大圆距离、M/D/1 排队、贸易航道、orientRoute
+    queueStats.ts    由等待矩阵推导队列统计（单一数据源）
+    waterwayCapacity.ts  通行能力与通行机制
+    tss.ts           TSS 车道几何
+    geo.ts           haversine、航段插值、方位、圆域
+    use*.ts          取数 hooks
+    trackRecorder.ts 本地航迹累积与回放
+    mapStyle.ts      深色海图样式
+  components/      UI（MapCanvas.tsx 约 1,540 行，23 处 addLayer）
+  App.tsx          状态编排
+tests/             99 个用例，纯函数，无组件测试
+functions/api/     Cloudflare Pages Function
+scripts/           端到端实测脚本（提交进仓库）
+docs/              DATA-PROVENANCE.md + AUDIT-GUIDE.md
 ```
 
 ## 已知边界
 
-- MapLibre 6 需要 WebGL2；无 WebGL2 时会显示备用海图底纹。
-- **航道几何精度**：苏伊士与巴拿马运河的中心线已替换为 OSM 实测水道几何（分别为 40 / 44 个节点），放大后与真实河岸重合。马六甲、博斯普鲁斯、霍尔木兹、直布罗陀、曼德、多佛仍为手工控制点近似，在 z12 以上放大时可能与真实水道有偏差。
-- **核心流量的数据来源**：八个咽喉的年通行量、日均通行、船型构成均来自 IMF PortWatch（ArcGIS FeatureServer）。`IN WATERWAY` 是由通行量与过境时长推导的估算值，界面标注 EST；实测值带绿点标记。
-- **实时 AIS 覆盖范围**：免费且支持浏览器直接访问的公开 AIS 源目前只有 Digitraffic（波罗的海）。AISHub / MarineTraffic / VesselFinder 均需凭证，因此全球实时船位需自建服务端代理，见「接入实时 AIS」一节。全球海图视图本身展示的是八个咽喉的态势数据，不是全球实时船位。
-- **OpenSeaMap 在 z10 以下不渲染**：其低缩放瓦片是整片紫红区域填充而非点状航海符号，会污染海图，因此限定 z10 起显示。
-- EMODnet WMS 只覆盖欧洲海域（含地中海与黑海），因此苏伊士与博斯普鲁斯用它；巴拿马与马六甲改用 GEBCO 全球网格，否则 BATHY 图层会是完全空白的。
-- 两个 WMS 的可用性取决于网络与 CORS，断网时仍保留深色底图与本地几何图层。
-- 海上气象模型对部分内海/运河入口可能没有格点，界面会回落到本地的示意气象值，并标记 `MODEL`。
-- 项目当前未附带 AIS 服务端代理；商业 AIS 数据需自行申请并遵守供应商条款。
-- 本项目是态势与推演 UI，不提供航海计划、潮汐表或引航建议。
+- **MapLibre 6 需要 WebGL2**；无 WebGL2 时显示备用底纹。
+- **航道几何精度**：苏伊士（40 点）、巴拿马（44 点）为 OSM 实测；其余 6 个咽喉是
+  手工控制点，z12 以上放大可能与真实水道有偏差。
+- **EMODnet 只覆盖欧洲海域**，苏伊士/博斯普鲁斯用它，其余用 GEBCO；GEBCO 陆地高程
+  是近白色，已做全去饱和处理避免粉紫色泛出。
+- **OpenSeaMap z10 以下不渲染**：低缩放瓦片是整片色块而非点符号，会污染海图。
+- **实时 AIS 仅波罗的海**，全球需付费（见上）。
+- **`capacityPerDay` 是发布上限的估计**（苏伊士 97/日、巴拿马 36/日），
+  非官方逐日通报，因此候泊时长的绝对值不可靠。
+- **`MapCanvas.tsx` 1,542 行 / 17 个 useEffect**，是最大的单文件，属已知技术债。
+- **无组件/Hook 测试**，UI 回归依赖 `npm run verify` 的端到端断言。
+- 数据源可用性取决于网络与 CORS，断网时保留底图与本地几何图层。
+
+## 许可与来源
+
+底图 © OpenStreetMap contributors，经 OpenFreeMap 分发。
+航道符号 © OpenSeaMap。水深 © EMODnet / GEBCO。海洋遥感 © NASA GIBS。
+船位 © Digitraffic（Fintraffic）。通行量 © IMF PortWatch。

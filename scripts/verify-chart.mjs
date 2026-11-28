@@ -1,51 +1,59 @@
 /**
- * Minimal CDP driver for verifying the chart actually renders.
+ * End-to-end verification against a real browser.
  *
- * There is no puppeteer in this environment, but Node 24 ships a global
- * WebSocket, which is all CDP needs. Used to answer questions that a status
- * code cannot: did the GIBS rasters produce non-transparent pixels, does the
- * scale bar agree with a measured distance, does ?gate=toString survive.
+ * There is no puppeteer dependency here: Node >= 22 ships a global WebSocket,
+ * which is all the Chrome DevTools Protocol needs. This exists because HTTP
+ * status codes cannot prove a chart layer works — GIBS answers 200 with a
+ * ServiceExceptionReport for a malformed request, which is exactly how four
+ * ocean layers shipped broken while "verification" passed.
  *
- * Usage: node verify.mjs <base-url>
+ * Usage:
+ *   node scripts/verify-chart.mjs                 # boots vite itself
+ *   node scripts/verify-chart.mjs <base-url>      # checks a running server
+ *   node scripts/verify-chart.mjs <base-url> --no-spawn
+ *
+ * Env:
+ *   CHROME_PATH  override browser discovery
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { findBrowser, headlessArgs, sleep, waitForCdp } from './lib/browser.mjs'
 
-const BASE = process.argv[2] ?? 'http://localhost:5477'
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-const PORT = 9333
+const argv = process.argv.slice(2)
+const explicitBase = argv.find((a) => a.startsWith('http'))
+const MANAGES_SERVER = !explicitBase && !argv.includes('--no-spawn')
+const BASE = explicitBase ?? 'http://localhost:5477'
+const CDP_PORT = 9333
 
+const BROWSER = findBrowser()
 const profile = mkdtempSync(join(tmpdir(), 'cp-cdp-'))
-const edge = spawn(
-  EDGE,
-  [
-    `--remote-debugging-port=${PORT}`,
-    `--user-data-dir=${profile}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--window-size=1600,1000',
-    'about:blank',
-  ],
-  { stdio: 'ignore' },
-)
+const children = []
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** Boot vite on a fixed port so the script runs with a single command. */
+async function startServer() {
+  const viteBin = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url))
+  if (!existsSync(viteBin)) {
+    throw new Error(`vite not installed at ${viteBin} — run npm ci first`)
+  }
+  const proc = spawn(process.execPath, [viteBin, '--port', '5477', '--strictPort'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    stdio: 'ignore',
+  })
+  children.push(proc)
 
-async function waitForCdp() {
-  for (let i = 0; i < 60; i += 1) {
+  for (let i = 0; i < 80; i += 1) {
     try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/json/version`)
-      if (res.ok) return await res.json()
+      const res = await fetch(BASE)
+      if (res.ok) return
     } catch {
-      /* not up yet */
+      /* still starting */
     }
     await sleep(250)
   }
-  throw new Error('CDP did not come up')
+  throw new Error(`vite did not respond on ${BASE}`)
 }
 
 class Session {
@@ -115,7 +123,7 @@ class Session {
 }
 
 async function newPage(url) {
-  const target = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(url)}`, {
+  const target = await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(url)}`, {
     method: 'PUT',
   })
   const info = await target.json()
@@ -134,7 +142,29 @@ function record(name, pass, detail) {
 }
 
 async function main() {
-  await waitForCdp()
+  if (MANAGES_SERVER) {
+    console.log(`booting vite on ${BASE} …`)
+    await startServer()
+  }
+
+  children.push(
+    spawn(
+      BROWSER,
+      [
+        `--remote-debugging-port=${CDP_PORT}`,
+        `--user-data-dir=${profile}`,
+        '--headless=new',
+        '--disable-gpu',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--window-size=1600,1000',
+        'about:blank',
+      ],
+      { stdio: 'ignore' },
+    ),
+  )
+
+  await waitForCdp(CDP_PORT)
 
   // ---------------------------------------------------------------- P0-2
   // A prototype-chain key in ?gate= used to white-screen the app.
@@ -160,7 +190,7 @@ async function main() {
       painted.textLen > 100 && painted.chartHost && !painted.faultScreen,
       JSON.stringify(painted),
     )
-    await fetch(`http://127.0.0.1:${PORT}/json/close/${info.id}`)
+    await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${info.id}`)
     session.close()
   }
 
@@ -356,7 +386,7 @@ async function main() {
   record('No uncaught console errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 
   session.close()
-  await fetch(`http://127.0.0.1:${PORT}/json/close/${info.id}`)
+  await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${info.id}`)
 
   const failed = results.filter((r) => !r.pass)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
@@ -365,12 +395,18 @@ async function main() {
 
 main()
   .catch((err) => {
-    console.error('VERIFY ERROR', err)
+    console.error('VERIFY ERROR', err.message ?? err)
     process.exitCode = 1
   })
   .finally(async () => {
     await sleep(200)
-    edge.kill()
+    for (const child of children) {
+      try {
+        child.kill()
+      } catch {
+        /* already exited */
+      }
+    }
     try {
       rmSync(profile, { recursive: true, force: true })
     } catch {
